@@ -22,7 +22,7 @@
     "test": {
       "dependsOn": ["^build"],
       "cache": false,
-      "passThroughEnv": ["CI", "FOOD_TEST_DATABASE_URL"],
+      "passThroughEnv": ["CI", "FOOD_TEST_DATABASE_URL", "USERS_TEST_DATABASE_URL", "NUTRITION_CORRECTIONS_TEST_DATABASE_URL"],
       "outputs": ["coverage/**"]
     },
     "generate": {
