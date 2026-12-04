@@ -2,7 +2,8 @@
 import Link from 'next/link'
 import { useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Button, Card, Input, Label, Textarea } from '@kajai/ui'
+import { Button, Card, Input, Label, Select, Textarea } from '@kajai/ui'
+import type { Allergen } from '@kajai/types'
 import {
   correctionsApi,
   correctionKeys,
@@ -13,10 +14,17 @@ import {
 import {
   normalizeNutrition,
   draftValues,
-  buildCorrection,
   nutrients,
   nutrientLabels,
 } from '@/lib/correction-nutrition'
+import {
+  allergenOptions,
+  allergenDraftValues,
+  normalizeAllergens,
+  buildFoodCorrection,
+  emptyNutritionDraft,
+} from '@/lib/correction-allergens'
+import { AllergenComparison, KindBadge } from './allergen-comparison'
 import {
   useCorrectionSession,
   useCorrectionAction,
@@ -48,7 +56,7 @@ export function Submission({ initialFoodId = '' }: { initialFoodId?: string }) {
     <div className="space-y-6">
       <header>
         <p className="text-sm font-semibold text-primary">Közösen pontosabb adatok</p>
-        <h1 className="mt-2 font-heading text-3xl">Tápérték-javítás javaslata</h1>
+        <h1 className="mt-2 font-heading text-3xl">Élelmiszeradat-javítási javaslat</h1>
         <p className="mt-3 text-muted-foreground">
           Válassz élelmiszert, és add meg az ellenőrizhető javítást. A változtatást moderátor
           bírálja el.
@@ -132,21 +140,36 @@ export function CorrectionForm({ food }: { food: CorrectionFood }) {
     unsupported = (e as Error).message
   }
   const [draft, setDraft] = useState(() => draftValues(original))
+  let originalAllergens: Partial<Allergen> = {}
+  let unsupportedAllergens = ''
+  try {
+    originalAllergens = normalizeAllergens(base.allergens)
+  } catch (e) {
+    unsupportedAllergens = (e as Error).message
+  }
+  const [allergens, setAllergens] = useState(() => allergenDraftValues(originalAllergens))
   const [reason, setReason] = useState('')
   const [validation, setValidation] = useState('')
-  const [preview, setPreview] = useState<ReturnType<typeof buildCorrection> | null>(null)
+  const [preview, setPreview] = useState<ReturnType<typeof buildFoodCorrection> | null>(null)
   const [created, setCreated] = useState<Correction | null>(null)
   const action = useCorrectionAction()
   const cache = useQueryClient()
   const { actorId } = useCorrectionSession()
   const stale =
     food.updatedAt !== base.updatedAt ||
-    JSON.stringify(food.nutrition) !== JSON.stringify(base.nutrition)
+    JSON.stringify(food.nutrition) !== JSON.stringify(base.nutrition) ||
+    JSON.stringify(food.allergens) !== JSON.stringify(base.allergens)
   const reset = () => {
     try {
-      const current = normalizeNutrition(food.nutrition)
       setBase(food)
-      setDraft(draftValues(current))
+      setDraft(emptyNutritionDraft(food.nutrition))
+      let flags = {}
+      try {
+        flags = normalizeAllergens(food.allergens)
+      } catch {
+        /* Unsupported data stays read-only. */
+      }
+      setAllergens(allergenDraftValues(flags))
       setPreview(null)
       setValidation('')
       action.reset()
@@ -159,6 +182,7 @@ export function CorrectionForm({ food }: { food: CorrectionFood }) {
       <Card className="space-y-4 p-6">
         <p role="status">A szerver rögzítette a javaslatot.</p>
         <StatusBadge status={created.status} />
+        <KindBadge row={created} />
         <Link className="block text-primary underline" href="/nutrition-corrections/mine">
           Saját javaslataim megnyitása
         </Link>
@@ -173,14 +197,15 @@ export function CorrectionForm({ food }: { food: CorrectionFood }) {
       </p>
       {unsupported && (
         <p role="alert" className="text-destructive">
-          {unsupported}
+          A tárolt tápértékadat vagy legacy metadata nem támogatott, ezért ez a szekció nem
+          szerkeszthető. Változatlan tápértékek mellett allergénjavaslat továbbra is küldhető.
         </p>
       )}
       {stale && (
         <div role="alert" className="space-y-3 rounded-md bg-accent p-4 text-accent-foreground">
           <p>
             Az élelmiszer adatai megváltoztak. A szerkesztésed megmaradt. Beküldés előtt töltsd be
-            az aktuális állapotot; ez lecseréli a tápértékmezőket.
+            az aktuális állapotot; ez lecseréli a tápérték- és allergénmezőket.
           </p>
           <Button variant="outline" disabled={action.pending} onClick={reset}>
             Aktuális adatok betöltése
@@ -191,15 +216,18 @@ export function CorrectionForm({ food }: { food: CorrectionFood }) {
         className="space-y-5"
         onSubmit={(e) => {
           e.preventDefault()
-          if (stale || unsupported || action.pending) return
+          if (stale || action.pending) return
           try {
-            setPreview(buildCorrection(original, draft, reason))
+            setPreview(
+              buildFoodCorrection(base.nutrition, draft, base.allergens, allergens, reason),
+            )
             setValidation('')
           } catch (e) {
             setValidation((e as Error).message)
           }
         }}
       >
+        <h3 className="font-heading text-xl">Tápértékek</h3>
         <p className="text-sm text-muted-foreground">
           Az üres mező ismeretlen értéket jelent; a 0 ismert nulla. Csak a tényleges változásokat
           küldjük el.
@@ -223,6 +251,45 @@ export function CorrectionForm({ food }: { food: CorrectionFood }) {
             </div>
           ))}
         </div>
+        <section className="space-y-4" aria-label="Allergének szerkesztése">
+          <h3 className="font-heading text-xl">Allergének</h3>
+          <p className="text-sm text-muted-foreground">
+            A „Nincs adat” nem jelent allergénmentességet. Csak a megváltoztatott, konkrét
+            állításokat küldjük el; meglévő adat nem törölhető.
+          </p>
+          {unsupportedAllergens && (
+            <p role="alert" className="text-destructive">
+              {unsupportedAllergens}
+            </p>
+          )}
+          <div className="grid gap-4 sm:grid-cols-2">
+            {allergenOptions.map(({ key, label }) => (
+              <div key={key} className="space-y-2">
+                <Label htmlFor={'allergen-' + key}>{label}</Label>
+                <Select
+                  id={'allergen-' + key}
+                  value={allergens[key]}
+                  disabled={action.pending || !!unsupportedAllergens}
+                  onChange={(e) => {
+                    setAllergens({ ...allergens, [key]: e.target.value as '' | 'true' | 'false' })
+                    setPreview(null)
+                  }}
+                >
+                  <option
+                    value=""
+                    disabled={
+                      originalAllergens[key] !== undefined
+                    }
+                  >
+                    Nincs adat
+                  </option>
+                  <option value="true">Tartalmazza</option>
+                  <option value="false">Nem tartalmazza</option>
+                </Select>
+              </div>
+            ))}
+          </div>
+        </section>
         <div className="space-y-2">
           <Label htmlFor="submission-reason">Indoklás és forrás (kötelező)</Label>
           <Textarea
@@ -242,20 +309,32 @@ export function CorrectionForm({ food }: { food: CorrectionFood }) {
             {validation}
           </p>
         )}
-        <Button disabled={action.pending || stale || !!unsupported} type="submit">
+        <Button disabled={action.pending || stale} type="submit">
           Változások előnézete
         </Button>
       </form>
       {preview && (
         <section className="space-y-4" aria-label="Beküldés előnézete">
-          <Comparison original={original} proposed={preview.full} />
+          {preview.nutrition && (
+            <Comparison original={original} proposed={preview.nutrition.full} />
+          )}
+          {preview.allergens && (
+            <AllergenComparison original={base.allergens} proposed={preview.allergens.full} />
+          )}
           <Button
-            disabled={action.pending || stale || !!unsupported}
+            disabled={action.pending || stale}
             aria-busy={action.pending}
             onClick={async () => {
-              if (stale || unsupported) return
+              if (stale) return
               const result = await action.run(() =>
-                correctionsApi.submit(food.id, preview.patch, preview.reason),
+                preview.allergens
+                  ? correctionsApi.submit(
+                      food.id,
+                      preview.nutrition?.patch,
+                      preview.reason,
+                      preview.allergens.patch,
+                    )
+                  : correctionsApi.submit(food.id, preview.nutrition?.patch, preview.reason),
               )
               if (result) {
                 setCreated(result)

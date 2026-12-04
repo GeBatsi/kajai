@@ -67,7 +67,7 @@ test('nutrition correction workflow with isolated PostgreSQL: migrations, row lo
     assert.ok(rejected.reason instanceof ConflictException)
     // Bypass the service's preflight to prove the database index itself enforces the invariant.
     const existing = await db.foodNutritionCorrection.findFirstOrThrow({ where: { foodItemId: item.id } })
-    await assert.rejects(db.foodNutritionCorrection.create({ data: { ...existing, id: randomUUID(), originalNutrition: existing.originalNutrition ?? Prisma.DbNull, proposedNutrition: existing.proposedNutrition! } }), (error: unknown) => error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002')
+    await assert.rejects(db.foodNutritionCorrection.create({ data: { ...existing, id: randomUUID(), originalNutrition: existing.originalNutrition ?? Prisma.DbNull, proposedNutrition: existing.proposedNutrition!, originalAllergens: existing.originalAllergens ?? Prisma.DbNull, proposedAllergens: existing.proposedAllergens ?? Prisma.DbNull } }), (error: unknown) => error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002')
     await service.submit(item.id, proposal, other.id)
     assert.equal(await db.foodNutritionCorrection.count({ where: { foodItemId: item.id } }), 2)
   })
@@ -223,3 +223,255 @@ test('nutrition correction workflow with isolated PostgreSQL: migrations, row lo
     assert.equal(await db.auditLog.count({ where: { tableName: 'food_items', recordId: item.id } }), 2)
   })
 })
+
+test(
+  'allergen corrections on isolated PostgreSQL including pre-migration legacy records',
+  {
+    skip: databaseUrl
+      ? false
+      : 'NUTRITION_CORRECTIONS_TEST_DATABASE_URL nincs megadva; allergén PostgreSQL KIHAGYVA.',
+    timeout: 240000,
+  },
+  async (t) => {
+    const { db } = await isolatedPostgres(t, databaseUrl!, 'kai77_nutrition_test', {
+      before: '20261203120000_correction_allergen_snapshots',
+      sql: `INSERT INTO "food_items" ("id","name","nutrition","allergens","updatedAt") VALUES
+      ('legacy-food','Legacy migration fixture','{"protein":20}','{"milk":false}','2026-01-01');
+      INSERT INTO "food_nutrition_corrections" ("id","foodItemId","originalNutrition","proposedNutrition","foodUpdatedAt","foodAuditVersion","reason","status","updatedAt") VALUES
+      ('legacy-pending','legacy-food','{"protein":20}','{"protein":21}','2026-01-01',0,'Régi javaslat','PENDING','2026-01-01'),
+      ('legacy-approved',NULL,'{"protein":10}','{"protein":11}','2026-01-01',0,'Régi döntés','APPROVED','2026-01-01'),
+      ('legacy-rejected',NULL,'{"protein":10}','{"protein":12}','2026-01-01',0,'Régi döntés','REJECTED','2026-01-01');`,
+    })
+    const prisma = db as unknown as PrismaService
+    const audit = new AuditService(prisma)
+    const foods = new FoodsService(prisma, audit, {} as StorageService)
+    const service = new NutritionCorrectionsService(prisma, audit, foods)
+    const actor = await db.user.create({ data: { email: `${randomUUID()}@test.invalid` } })
+    const mod = await db.user.create({
+      data: { email: `${randomUUID()}@test.invalid`, role: Role.MODERATOR },
+    })
+    const makeFood = (nutrition: Prisma.InputJsonValue | typeof Prisma.DbNull = { protein: 20 }) =>
+      db.foodItem.create({
+        data: {
+          name: randomUUID(),
+          nutrition,
+          allergens: { milk: false },
+        },
+      })
+    const patch = { allergens: { milk: true, egg: false }, reason: 'Gyártói címke' }
+
+    await t.test(
+      'additive migration retains old pending/approved/rejected rows and history; pending remains approvable',
+      async () => {
+        const legacy = await db.foodNutritionCorrection.findMany({
+          where: { id: { startsWith: 'legacy-' } },
+        })
+        assert.equal(legacy.length, 3)
+        for (const row of legacy) {
+          assert.equal(row.originalAllergens, null)
+          assert.equal(row.proposedAllergens, null)
+        }
+        const detail = await service.detail('legacy-pending', mod.id)
+        assert.equal(detail.kind, 'NUTRITION')
+        assert.equal(detail.canApprove, true)
+        assert.equal(detail.isStale, false)
+        await service.approve('legacy-pending', mod.id)
+        assert.deepEqual(
+          (await db.foodItem.findUniqueOrThrow({ where: { id: 'legacy-food' } })).nutrition,
+          { protein: 21 },
+        )
+        assert.equal(
+          await db.foodNutritionCorrection.count({ where: { id: { startsWith: 'legacy-' } } }),
+          3,
+        )
+      },
+    )
+    for (const raw of [
+      Prisma.DbNull,
+      { kcal: 180, proteinG: 20 },
+      { source: 'unchanged legacy metadata' },
+    ])
+      await t.test(
+        'allergen-only stores raw/JSON null nutrition and never writes nutrition on approval: ' +
+          JSON.stringify(raw),
+        async () => {
+          const item = await makeFood(raw)
+          const correction = await service.submit(item.id, patch, actor.id)
+          assert.equal(correction.kind, 'ALLERGEN')
+          assert.deepEqual(correction.proposedNutrition, item.nutrition)
+          const [storage] = await db.$queryRaw<
+            { sqlNull: boolean; jsonNull: boolean }[]
+          >`SELECT "proposedNutrition" IS NULL AS "sqlNull", "proposedNutrition" = 'null'::jsonb AS "jsonNull" FROM "food_nutrition_corrections" WHERE id=${correction.id}`
+          assert.equal(storage.sqlNull, false)
+          if (item.nutrition === null) assert.equal(storage.jsonNull, true)
+          await service.approve(correction.id, mod.id)
+          const saved = await db.foodItem.findUniqueOrThrow({ where: { id: item.id } })
+          assert.deepEqual(saved.nutrition, item.nutrition)
+          assert.deepEqual(saved.allergens, { milk: true, egg: false })
+          const history = await foods.history(item.id, { limit: 20 })
+          assert.equal(history.entries.length, 1)
+          assert.deepEqual(
+            (
+              await db.auditLog.findFirstOrThrow({
+                where: { tableName: 'food_items', recordId: item.id },
+              })
+            ).newValue && saved.nutrition,
+            item.nutrition,
+          )
+        },
+      )
+    await t.test(
+      'SQL NULL means absent allergen proposal; JSON null is rejected; unknown-to-false is a real correction',
+      async () => {
+        const item = await makeFood()
+        await db.foodItem.update({ where: { id: item.id }, data: { allergens: Prisma.DbNull } })
+        const row = await service.submit(
+          item.id,
+          { allergens: { milk: false }, reason: 'Címke' },
+          actor.id,
+        )
+        assert.equal(row.originalAllergens, null)
+        assert.deepEqual(row.proposedAllergens, { milk: false })
+        const [stored] = await db.$queryRaw<
+          { sqlNull: boolean; jsonNull: boolean }[]
+        >`SELECT "originalAllergens" IS NULL AS "sqlNull", "originalAllergens" = 'null'::jsonb AS "jsonNull" FROM "food_nutrition_corrections" WHERE id=${row.id}`
+        assert.equal(stored.sqlNull, false)
+        assert.equal(stored.jsonNull, true)
+        await assert.rejects(
+          db.$executeRaw`UPDATE "food_nutrition_corrections" SET "proposedAllergens"='null'::jsonb WHERE id=${row.id}`,
+        )
+        assert.equal((await service.detail(row.id, mod.id)).canApprove, true)
+        await service.approve(row.id, mod.id)
+        assert.deepEqual(
+          (await db.foodItem.findUniqueOrThrow({ where: { id: item.id } })).allergens,
+          { milk: false },
+        )
+      },
+    )
+    await t.test(
+      'combined approval produces one Food UPDATE and full before/after audit; rejection changes neither group',
+      async () => {
+        const item = await makeFood()
+        const row = await service.submit(
+          item.id,
+          { ...patch, nutrition: { protein: 31 } },
+          actor.id,
+        )
+        assert.equal(row.kind, 'COMBINED')
+        await service.approve(row.id, mod.id)
+        const logs = await db.auditLog.findMany({
+          where: { tableName: 'food_items', recordId: item.id },
+        })
+        assert.equal(logs.length, 1)
+        assert.deepEqual((logs[0].oldValue as any).allergens, { milk: false })
+        assert.deepEqual((logs[0].newValue as any).allergens, row.proposedAllergens)
+        assert.deepEqual((logs[0].newValue as any).nutrition, row.proposedNutrition)
+        const next = await service.submit(
+          item.id,
+          { allergens: { milk: false }, reason: 'Másik adat' },
+          actor.id,
+        )
+        const before = await db.foodItem.findUniqueOrThrow({ where: { id: item.id } })
+        await service.reject(next.id, 'Nem igazolt', mod.id)
+        assert.deepEqual(await db.foodItem.findUniqueOrThrow({ where: { id: item.id } }), before)
+      },
+    )
+    await t.test(
+      'concurrent mixed submissions and decisions cannot bypass the one-pending rule or apply twice',
+      async () => {
+        const item = await makeFood()
+        const submissions = await Promise.allSettled([
+          service.submit(item.id, patch, actor.id),
+          service.submit(item.id, { nutrition: { protein: 31 }, reason: 'Címke' }, actor.id),
+        ])
+        assert.equal(submissions.filter((r) => r.status === 'fulfilled').length, 1)
+        const row = await db.foodNutritionCorrection.findFirstOrThrow({
+          where: { foodItemId: item.id },
+        })
+        const decisions = await Promise.allSettled([
+          service.approve(row.id, mod.id),
+          service.approve(row.id, mod.id),
+        ])
+        assert.equal(decisions.filter((r) => r.status === 'fulfilled').length, 1)
+        assert.equal(
+          await db.auditLog.count({ where: { tableName: 'food_items', recordId: item.id } }),
+          1,
+        )
+      },
+    )
+    for (const table of ['food_items', 'food_nutrition_corrections'])
+      await t.test('combined approval rollback on audit failure: ' + table, async () => {
+        const item = await makeFood()
+        const row = await service.submit(
+          item.id,
+          { ...patch, nutrition: { protein: 31 } },
+          actor.id,
+        )
+        const failingAudit = new AuditService(prisma)
+        const originalLog = failingAudit.logWithTx.bind(failingAudit)
+        failingAudit.logWithTx = (tx, params) => {
+          if (params.tableName === table) throw Error('forced audit failure')
+          return originalLog(tx, params)
+        }
+        const failed = new NutritionCorrectionsService(
+          prisma,
+          failingAudit,
+          new FoodsService(prisma, failingAudit, {} as StorageService),
+        )
+        await assert.rejects(failed.approve(row.id, mod.id), /forced audit/)
+        assert.deepEqual(await db.foodItem.findUniqueOrThrow({ where: { id: item.id } }), item)
+        assert.equal(
+          (await db.foodNutritionCorrection.findUniqueOrThrow({ where: { id: row.id } })).status,
+          'PENDING',
+        )
+        assert.equal(
+          await db.auditLog.count({ where: { tableName: 'food_items', recordId: item.id } }),
+          0,
+        )
+      })
+    await t.test(
+      'allergen raw snapshot change blocks approval even with unchanged timestamp/audit count',
+      async () => {
+        const item = await makeFood()
+        const row = await service.submit(item.id, patch, actor.id)
+        await db.$executeRaw`UPDATE "food_items" SET allergens='{"milk":false,"egg":true}'::jsonb WHERE id=${item.id}`
+        assert.equal((await service.detail(row.id, mod.id)).isStale, true)
+        await assert.rejects(service.approve(row.id, mod.id), ConflictException)
+        await service.reject(row.id, 'Elavult', mod.id)
+      },
+    )
+    await t.test('allergen-only never mentions nutrition in the SQL UPDATE', async () => {
+      const item = await db.foodItem.create({ data: { id: 'allergen-column-guard', name: randomUUID(), nutrition: Prisma.DbNull } })
+      await db.$executeRawUnsafe(`CREATE FUNCTION guard_allergen_nutrition() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'nutrition UPDATE forbidden on allergen-only'; END $$`)
+      await db.$executeRawUnsafe(`CREATE TRIGGER guard_allergen_nutrition BEFORE UPDATE OF nutrition ON food_items FOR EACH ROW WHEN (OLD.id = 'allergen-column-guard') EXECUTE FUNCTION guard_allergen_nutrition()`)
+      const row = await service.submit(item.id, patch, actor.id)
+      await service.approve(row.id, mod.id)
+      assert.deepEqual((await db.foodItem.findUniqueOrThrow({ where: { id: item.id } })).allergens, patch.allergens)
+    })
+    await t.test('allergen decision audit is history/restore compatible; restoring a food invalidates another pending snapshot', async () => {
+      const item = await makeFood()
+      const row = await service.submit(item.id, patch, actor.id)
+      await service.approve(row.id, mod.id)
+      const next = await service.submit(item.id, { allergens: { egg: true }, reason: 'Címke' }, actor.id)
+      const history = await foods.history(item.id, { limit: 20 })
+      const entry = history.entries[0]
+      assert.ok(entry.before?.canRestore)
+      await foods.restore(item.id, { auditId: entry.id, side: 'before', expectedUpdatedAt: history.current!.updatedAt.toISOString(), expectedLatestAuditId: history.current!.latestAuditId }, mod.id)
+      assert.deepEqual((await db.foodItem.findUniqueOrThrow({ where: { id: item.id } })).allergens, item.allergens)
+      assert.equal((await service.detail(next.id, mod.id)).isStale, true)
+      await assert.rejects(service.approve(next.id, mod.id), ConflictException)
+    })
+    await t.test('concurrent direct partial allergen update and approval serialize without losing either accepted change', async () => {
+      const item = await makeFood(); const row = await service.submit(item.id, patch, actor.id)
+      const result = await Promise.allSettled([
+        foods.update(item.id, { allergens: { soy: true } }, mod.id), service.approve(row.id, mod.id),
+      ])
+      assert.equal(result[0].status, 'fulfilled')
+      const saved = await db.foodItem.findUniqueOrThrow({ where: { id: item.id } })
+      assert.equal((saved.allergens as any).soy, true)
+      if (result[1].status === 'fulfilled') assert.equal((saved.allergens as any).milk, true)
+      else { assert.ok(result[1].reason instanceof ConflictException); assert.equal((saved.allergens as any).milk, false) }
+    })
+
+  },
+)

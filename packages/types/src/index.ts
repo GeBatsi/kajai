@@ -90,14 +90,26 @@ export interface FoodItem {
   allergens?: Allergen
 }
 
-// Serialized HTTP contracts for the nutrition-correction frontend (timestamps are ISO strings).
+export type FoodDataJson =
+  | null
+  | boolean
+  | number
+  | string
+  | FoodDataJson[]
+  | { [key: string]: FoodDataJson }
+export type FoodCorrectionKind = 'NUTRITION' | 'ALLERGEN' | 'COMBINED'
+
+// Serialized HTTP contracts for food-data corrections (timestamps are ISO strings).
 export interface FoodNutritionCorrectionResponse {
   id: string
   foodItemId: string | null
   submittedById: string | null
   reviewedById: string | null
-  originalNutrition: Record<string, unknown> | null
-  proposedNutrition: Partial<Nutrition>
+  originalNutrition: FoodDataJson
+  proposedNutrition: FoodDataJson
+  originalAllergens: Partial<Allergen> | null
+  proposedAllergens: Partial<Allergen> | null
+  kind: FoodCorrectionKind
   foodUpdatedAt: string
   foodAuditVersion: number
   reason: string
@@ -113,7 +125,13 @@ export interface FoodNutritionCorrectionResponse {
 }
 
 export interface FoodNutritionCorrectionDetailResponse extends FoodNutritionCorrectionResponse {
-  currentFood: { id: string; name: string; nutrition: Record<string, unknown> | null; updatedAt: string } | null
+  currentFood: {
+    id: string
+    name: string
+    nutrition: FoodDataJson
+    allergens: FoodDataJson
+    updatedAt: string
+  } | null
   isStale: boolean
   canApprove: boolean
   approvalBlockedReason: string | null

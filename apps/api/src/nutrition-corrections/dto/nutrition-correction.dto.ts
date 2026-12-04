@@ -10,6 +10,7 @@ import {
   Max,
   MaxLength,
   Min,
+  ValidateIf,
 } from 'class-validator'
 import { NutritionCorrectionStatus } from '@kajai/db'
 
@@ -22,9 +23,15 @@ export class CorrectionReasonDto {
 }
 
 export class SubmitNutritionCorrectionDto extends CorrectionReasonDto {
+  @ValidateIf((_obj, value: unknown) => value !== undefined)
   @Transform(({ obj, key }) => obj[key])
   @IsObject()
-  nutrition!: Record<string, unknown>
+  nutrition?: Record<string, unknown>
+
+  @ValidateIf((_obj, value: unknown) => value !== undefined)
+  @Transform(({ obj, key }) => obj[key])
+  @IsObject()
+  allergens?: Record<string, unknown>
 }
 
 export class CorrectionQueryDto {

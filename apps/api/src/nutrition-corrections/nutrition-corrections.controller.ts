@@ -20,7 +20,7 @@ export class NutritionCorrectionSubmissionController {
   constructor(private readonly corrections: NutritionCorrectionsService) {}
 
   @Post()
-  @CorrectionBody('nutrition', 'reason')
+  @CorrectionBody('nutrition', 'allergens', 'reason')
   @UseGuards(ThrottlerGuard)
   @Throttle({ default: { ttl: 60000, limit: 10 } })
   submit(

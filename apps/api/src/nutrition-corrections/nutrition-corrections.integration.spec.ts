@@ -56,6 +56,98 @@ test('nutrition correction HTTP API uses real global session/RBAC guards, DTOs a
   const baseFood = structuredClone(v.foods.get('food'))
   const reset = () => { v.corrections.clear(); v.audits.splice(0); v.foods.set('food', structuredClone(baseFood)); v.users.get('user').role = Role.USER; v.users.get('user').bannedAt = null }
 
+  for (const [label, patch, kind] of [
+    ['allergen-only', { allergens: { milk: true, egg: false } }, 'ALLERGEN'],
+    ['combined', { nutrition: { protein: 31 }, allergens: { milk: true } }, 'COMBINED'],
+  ] as const)
+    await t.test(
+      `${label} HTTP workflow uses the same RBAC, mine, detail, approve and audit`,
+      async () => {
+        reset()
+        const response = await v.request('/foods/food/nutrition-corrections', 'POST', {
+          ...patch,
+          reason: '  Címke  ',
+        })
+        assert.equal(response.status, 201)
+        const row = (await response.json()) as any
+        assert.equal(row.kind, kind)
+        assert.equal(row.reason, 'Címke')
+        assert.deepEqual(v.foods.get('food'), baseFood)
+        const mine = (await (await v.request('/nutrition-corrections/mine')).json()) as any
+        assert.equal(mine.data[0].kind, kind)
+        assert.deepEqual(mine.data[0].proposedAllergens, row.proposedAllergens)
+        assert.equal(
+          (await v.request(`/moderation/nutrition-corrections/${row.id}`, 'GET', undefined, 'user'))
+            .status,
+          403,
+        )
+        const detail = (await (
+          await v.request(`/moderation/nutrition-corrections/${row.id}`, 'GET', undefined, 'mod')
+        ).json()) as any
+        assert.deepEqual(detail.currentFood.allergens, baseFood.allergens)
+        const approved = await v.request(
+          `/moderation/nutrition-corrections/${row.id}/approve`,
+          'POST',
+          {},
+          'mod',
+        )
+        assert.equal(approved.status, 200)
+        assert.equal(((await approved.json()) as any).status, 'APPROVED')
+        assert.deepEqual(v.foods.get('food').allergens, row.proposedAllergens)
+        assert.deepEqual(
+          v.foods.get('food').nutrition,
+          kind === 'ALLERGEN' ? baseFood.nutrition : row.proposedNutrition,
+        )
+        assert.equal(v.audits.filter((a) => a.tableName === 'food_items').length, 1)
+      },
+    )
+
+  for (const allergens of [
+    null,
+    [],
+    '{}',
+    { milk: null },
+    { milk: 'false' },
+    { milk: 0 },
+    { milk: 1 },
+    { unknown: true },
+    JSON.parse('{"__proto__":true}'),
+    { constructor: true },
+  ])
+    await t.test(`strict raw HTTP allergen rejection ${JSON.stringify(allergens)}`, async () => {
+      reset()
+      assert.equal(
+        (
+          await v.request('/foods/food/nutrition-corrections', 'POST', {
+            allergens,
+            reason: 'Címke',
+          })
+        ).status,
+        400,
+      )
+      assert.equal(v.corrections.size, 0)
+    })
+
+  await t.test('reason alone, empty objects and unchanged allergens are HTTP 400', async () => {
+    for (const patch of [
+      {},
+      { allergens: {} },
+      { allergens: { milk: false } },
+      { nutrition: {}, allergens: {} },
+    ]) {
+      reset()
+      assert.equal(
+        (
+          await v.request('/foods/food/nutrition-corrections', 'POST', {
+            ...patch,
+            reason: 'Címke',
+          })
+        ).status,
+        400,
+      )
+    }
+  })
+
   for (const actor of ['user', 'mod', 'admin']) await t.test(`${actor} can submit and only sees their own proposals`, async () => {
     reset()
     const response = await v.request('/foods/food/nutrition-corrections', 'POST', body, actor)

@@ -8,6 +8,135 @@ import { NutritionCorrectionsService } from './nutrition-corrections.service'
 const proposal = { nutrition: { protein: 31, fat: 3.6 }, reason: '  Gyártói adatlap alapján.  ' }
 const httpError = (status: number) => (error: unknown) => error instanceof HttpException && error.getStatus() === status
 
+for (const raw of [
+  null,
+  { kcal: 180, proteinG: 20 },
+  { source: 'unsupported legacy', protein: 20 },
+])
+  test(`allergen-only preserves raw nutrition through submission and approval: ${JSON.stringify(raw)}`, async () => {
+    const v = correctionTestStore()
+    v.foods.get('food').nutrition = raw
+    const before = structuredClone(v.foods.get('food'))
+    const row = await v.service.submit(
+      'food',
+      { allergens: { milk: true, egg: false }, reason: '  Címke  ' },
+      'user',
+    )
+    assert.equal(row.kind, 'ALLERGEN')
+    assert.deepEqual(row.originalNutrition, raw)
+    assert.deepEqual(row.proposedNutrition, raw)
+    assert.deepEqual(row.originalAllergens, { milk: false })
+    assert.deepEqual(row.proposedAllergens, { milk: true, egg: false })
+    assert.deepEqual(v.foods.get('food'), before)
+    assert.equal((await v.service.detail(row.id, 'mod')).canApprove, true)
+    const result = await v.service.approve(row.id, 'mod')
+    assert.equal(result.kind, 'ALLERGEN')
+    assert.equal(result.status, 'APPROVED')
+    assert.deepEqual(v.foods.get('food').nutrition, raw)
+    assert.deepEqual(v.foods.get('food').allergens, { milk: true, egg: false })
+    const foodAudits = v.audits.filter((a) => a.tableName === 'food_items')
+    assert.equal(foodAudits.length, 1)
+    assert.deepEqual(foodAudits[0].oldValue.nutrition, raw)
+    assert.deepEqual(foodAudits[0].newValue.nutrition, raw)
+  })
+
+for (const allergens of [
+  null,
+  [],
+  '{}',
+  { milk: null },
+  { milk: 'false' },
+  { milk: 0 },
+  { milk: 1 },
+  { unknown: true },
+  { constructor: true },
+  { milk: {} },
+])
+  test(`allergen patch strictly rejects ${JSON.stringify(allergens)}`, async () => {
+    const v = correctionTestStore()
+    await assert.rejects(
+      v.service.submit('food', { allergens: allergens as any, reason: 'Címke' }, 'user'),
+      BadRequestException,
+    )
+    assert.equal(v.corrections.size, 0)
+    assert.equal(v.audits.length, 0)
+  })
+
+for (const patch of [
+  {},
+  { allergens: {} },
+  { allergens: { milk: false } },
+  { nutrition: {}, allergens: {} },
+])
+  test(`no effective change rejects ${JSON.stringify(patch)}`, async () => {
+    const v = correctionTestStore()
+    await assert.rejects(
+      v.service.submit('food', { ...patch, reason: 'Címke' }, 'user'),
+      BadRequestException,
+    )
+  })
+
+test('combined approval performs one full food audit and one correction decision; rejection leaves both groups unchanged', async () => {
+  const v = correctionTestStore()
+  const row = await v.service.submit('food', { ...proposal, allergens: { egg: false } }, 'user')
+  assert.equal(row.kind, 'COMBINED')
+  assert.deepEqual(row.proposedAllergens, { milk: false, egg: false })
+  await v.service.approve(row.id, 'mod')
+  assert.deepEqual(v.foods.get('food').nutrition, row.proposedNutrition)
+  assert.deepEqual(v.foods.get('food').allergens, row.proposedAllergens)
+  assert.equal(v.audits.filter((a) => a.tableName === 'food_items').length, 1)
+  assert.equal(
+    v.audits.filter((a) => a.tableName === 'food_nutrition_corrections' && a.action === 'UPDATE')
+      .length,
+    1,
+  )
+  const next = await v.service.submit(
+    'food',
+    { allergens: { milk: true }, reason: 'Címke' },
+    'user',
+  )
+  const before = structuredClone(v.foods.get('food'))
+  await v.service.reject(next.id, 'Nem igazolt', 'admin')
+  assert.deepEqual(v.foods.get('food'), before)
+})
+
+test('old nutrition-only rows with NULL allergen snapshots remain approvable; snapshot stale check detects raw allergen changes', async () => {
+  const v = correctionTestStore()
+  const old = await v.service.submit('food', proposal, 'user')
+  assert.equal(old.kind, 'NUTRITION')
+  assert.equal(old.proposedAllergens, null)
+  assert.equal((await v.service.detail(old.id, 'mod')).canApprove, true)
+  await v.service.reject(old.id, 'Új adat', 'mod')
+  const row = await v.service.submit('food', { allergens: { milk: true }, reason: 'Címke' }, 'user')
+  v.foods.get('food').allergens.egg = true // same timestamp and audit count, changed raw data
+  assert.equal((await v.service.detail(row.id, 'mod')).isStale, true)
+  await assert.rejects(v.service.approve(row.id, 'mod'), ConflictException)
+})
+
+test('unknown allergen base cannot be silently discarded; unrelated nutrition correction stays available', async () => {
+  const v = correctionTestStore()
+  v.foods.get('food').allergens = { oldMetadata: true }
+  await assert.rejects(
+    v.service.submit('food', { allergens: { milk: false }, reason: 'Címke' }, 'user'),
+    BadRequestException,
+  )
+  const row = await v.service.submit('food', proposal, 'user')
+  await v.service.approve(row.id, 'mod')
+  assert.deepEqual(v.foods.get('food').allergens, { oldMetadata: true })
+})
+
+test('pending uniqueness spans nutrition, allergen and combined requests; other actors remain independent', async () => {
+  const v = correctionTestStore()
+  await v.service.submit('food', { allergens: { milk: true }, reason: 'Címke' }, 'user')
+  await assert.rejects(v.service.submit('food', proposal, 'user'), ConflictException)
+  await assert.rejects(
+    v.service.submit('food', { ...proposal, allergens: { egg: true } }, 'user'),
+    ConflictException,
+  )
+  await v.service.submit('food', proposal, 'other')
+  assert.equal(v.corrections.size, 2)
+})
+
 for (const actor of ['user', 'mod', 'admin']) test(`${actor} submits a snapshot without changing FoodItem or exposing private user data`, async () => {
   const v = correctionTestStore(); const before = structuredClone(v.foods.get('food'))
   const row = await v.service.submit('food', proposal, actor)

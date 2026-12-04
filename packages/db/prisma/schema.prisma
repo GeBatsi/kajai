@@ -158,6 +158,8 @@ model FoodNutritionCorrection {
   reviewedBy        User? @relation("CorrectionReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
   originalNutrition Json?
   proposedNutrition Json
+  originalAllergens Json?
+  proposedAllergens Json?
   foodUpdatedAt     DateTime
   // Audit count also detects writes sharing the same millisecond updatedAt.
   foodAuditVersion  Int

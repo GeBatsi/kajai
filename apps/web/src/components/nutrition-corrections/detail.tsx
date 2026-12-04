@@ -27,7 +27,7 @@ import {
   StatusBadge,
   date,
 } from './shared'
-import { Comparison } from './comparison'
+import { CorrectionComparison, KindBadge } from './allergen-comparison'
 export function ModerationDetail({ id }: { id: string }) {
   const s = useCorrectionSession(true)
   const started = useRef(0)
@@ -201,6 +201,7 @@ export function DecisionContent({
       )}
       <Card className="space-y-4 p-5">
         <StatusBadge status={detail.status} />
+        <KindBadge row={detail} />
         <p>
           Beküldő: {detail.submittedBy?.name ?? 'Törölt felhasználó'} · {date(detail.submittedAt)}
         </p>
@@ -224,17 +225,16 @@ export function DecisionContent({
       {currentUnverified && (
         <p role="status">
           {reloading || readPending
-            ? 'Az aktuális tápértékek frissítése…'
-            : 'Az aktuális tápértékek nem ellenőrzöttek. Kérj új adatfrissítést.'}
+            ? 'Az aktuális élelmiszeradatok frissítése…'
+            : 'Az aktuális élelmiszeradatok nem ellenőrzöttek. Kérj új adatfrissítést.'}
         </p>
       )}
-      <Comparison
+      <CorrectionComparison
         currentState={
           currentUnverified ? (reloading || readPending ? 'loading' : 'unverified') : undefined
         }
-        original={detail.originalNutrition}
-        proposed={detail.proposedNutrition}
-        current={detail.currentFood?.nutrition ?? null}
+        row={detail}
+        current={detail.currentFood}
       />
       {detail.approvalBlockedReason && (
         <p
@@ -350,8 +350,12 @@ export function DecisionDialog({
         </DialogHeader>
         {kind === 'approve' ? (
           <>
-            <p>A jóváhagyás módosítja az élelmiszer tápértékeit. A művelet auditnaplóba kerül.</p>
-            <Comparison original={detail.originalNutrition} proposed={detail.proposedNutrition} />
+            <p>
+              A jóváhagyás a javasolt adatcsoportokat módosítja az élelmiszeren. A művelet
+              auditnaplóba kerül.
+            </p>
+            <KindBadge row={detail} />
+            <CorrectionComparison row={detail} />
           </>
         ) : (
           <div className="space-y-3">

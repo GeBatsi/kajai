@@ -9,7 +9,7 @@ import {
   UseInterceptors,
 } from '@nestjs/common'
 import { Reflector } from '@nestjs/core'
-import { parseNutrition } from '../foods/food-json.schema'
+import { parseAllergens, parseNutrition } from '../foods/food-json.schema'
 
 const BODY_FIELDS = 'nutrition-correction-body-fields'
 
@@ -29,18 +29,16 @@ export class CorrectionBodyInterceptor implements NestInterceptor {
       if (!fields.includes(key)) throw new BadRequestException(`Ismeretlen request mező: ${key}.`)
     if (fields.includes('reason') && typeof values.reason !== 'string')
       throw new BadRequestException('Az indoklás szöveg legyen.')
-    if (fields.includes('nutrition')) {
-      if (
-        !values.nutrition ||
-        typeof values.nutrition !== 'object' ||
-        Array.isArray(values.nutrition)
-      )
-        throw new BadRequestException('A nutrition mező objektum legyen.')
-      parseNutrition(values.nutrition)
-    }
+    for (const field of ['nutrition', 'allergens'] as const)
+      if (fields.includes(field) && Object.hasOwn(values, field)) {
+        if (!values[field] || typeof values[field] !== 'object' || Array.isArray(values[field]))
+          throw new BadRequestException(`A ${field} mező objektum legyen.`)
+        if (field === 'nutrition') parseNutrition(values[field])
+        else parseAllergens(values[field])
+      }
     return next.handle()
   }
 }
 
-export const CorrectionBody = (...fields: ('reason' | 'nutrition')[]) =>
+export const CorrectionBody = (...fields: ('reason' | 'nutrition' | 'allergens')[]) =>
   applyDecorators(SetMetadata(BODY_FIELDS, fields), UseInterceptors(CorrectionBodyInterceptor))

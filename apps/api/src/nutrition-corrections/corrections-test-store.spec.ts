@@ -64,8 +64,9 @@ export function correctionTestStore() {
       count: async ({ where }: any) => [...corrections.values()].filter((row) => matches(row, where)).length,
       findMany: async ({ where, select, orderBy, skip = 0, take }: any) => sorted([...corrections.values()].filter((row) => matches(row, where)), orderBy).slice(skip, skip + take).map((row) => project(row, select)),
       create: async ({ data, select }: any) => {
+        const nullable = (value: any) => value === Prisma.DbNull || value === Prisma.JsonNull ? null : value
         const row = { id: `c${corrections.size + 1}`, status: 'PENDING', reviewedAt: null, reviewedById: null, rejectionReason: null,
-          submittedAt: now(), createdAt: now(), updatedAt: now(), ...data, originalNutrition: data.originalNutrition === Prisma.DbNull ? null : data.originalNutrition }
+          submittedAt: now(), createdAt: now(), updatedAt: now(), ...data, originalNutrition: nullable(data.originalNutrition), proposedNutrition: nullable(data.proposedNutrition), originalAllergens: nullable(data.originalAllergens), proposedAllergens: nullable(data.proposedAllergens) }
         corrections.set(row.id, structuredClone(row)); return project(row, select)
       },
       update: async ({ where, data, select }: any) => {

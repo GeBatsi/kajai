@@ -73,7 +73,8 @@ function isolatedClient(base: PrismaClient, schema: string, database: string): P
   })
 }
 
-async function executeMigrations(root: string, url: string, schema: string, database: string, schemaOid: string) {
+type MigrationFixture = { before: string; sql: string }
+async function executeMigrations(root: string, url: string, schema: string, database: string, schemaOid: string, fixture?: MigrationFixture) {
   const directory = mkdtempSync(join(tmpdir(), 'kai77-users-migrations-'))
   const schemaFile = join(directory, 'schema.prisma')
   const scriptFile = join(directory, 'migrations.sql')
@@ -83,9 +84,10 @@ async function executeMigrations(root: string, url: string, schema: string, data
     assert.ok(!/directUrl\s*=/.test(datamodel), 'Izolációs hiba: a migrációs datasource directUrl külön ellenőrzést igényel.')
     writeFileSync(schemaFile, datamodel)
     const migrations = resolve(root, 'packages/db/prisma/migrations')
-    const sql = readdirSync(migrations, { withFileTypes: true }).filter((entry) => entry.isDirectory())
+    const entries = readdirSync(migrations, { withFileTypes: true }).filter((entry) => entry.isDirectory())
       .sort((a, b) => a.name.localeCompare(b.name))
-      .map((entry) => readFileSync(resolve(migrations, entry.name, 'migration.sql'), 'utf8')).join('\n\n')
+    if (fixture) assert.ok(entries.some(entry => entry.name === fixture.before), 'A tesztfixture célmigrációja nem létezik.')
+    const sql = entries.map((entry) => (fixture?.before === entry.name ? fixture.sql + '\n' : '') + readFileSync(resolve(migrations, entry.name, 'migration.sql'), 'utf8')).join('\n\n')
     // Prisma's official script executor sends the complete SQL batch, including its
     // transaction-local guard, to one backend. Never split SQL on semicolons/comments.
     writeFileSync(scriptFile, `BEGIN;
@@ -130,7 +132,7 @@ COMMIT;\n`)
   }
 }
 
-export async function isolatedPostgres(t: TestContext, databaseUrl: string, prefix: 'kai77_users_test' | 'kai77_nutrition_test' | 'kai77_food_test') {
+export async function isolatedPostgres(t: TestContext, databaseUrl: string, prefix: 'kai77_users_test' | 'kai77_nutrition_test' | 'kai77_food_test', fixture?: MigrationFixture) {
   // Never fall back to DATABASE_URL, and refuse the configured development database.
   const root = resolve(__dirname, '../../../..')
   const configuredUrls = [process.env.DATABASE_URL]
@@ -187,7 +189,7 @@ export async function isolatedPostgres(t: TestContext, databaseUrl: string, pref
   try {
     await Promise.all(probes.map((probe) => isolatedClient(probe, schema, database).$transaction((tx) => assertIsolated(tx, schema, database))))
   } finally { await Promise.all(probes.map((probe) => probe.$disconnect())) }
-  await executeMigrations(root, url.toString(), schema, database, schemaOid!)
+  await executeMigrations(root, url.toString(), schema, database, schemaOid!, fixture)
   const types = await db.$queryRaw<{ schema: string }[]>`SELECT n.nspname::text AS schema FROM pg_type t
     JOIN pg_namespace n ON n.oid = t.typnamespace WHERE t.typname = 'Role' AND n.nspname = current_schema()`
   assert.deepEqual(types, [{ schema }], 'A migráció Role típusa nem a saját tesztsémába került.')

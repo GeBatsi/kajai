@@ -8,12 +8,13 @@ const sections = [
   {
     id: 'suggestions',
     title: 'Javaslatok',
-    description: 'Segíts pontosítani a tápértékeket, és kövesd a beküldéseidet.',
+    description:
+      'Segíts pontosítani a tápértékeket és allergénadatokat, és kövesd a beküldéseidet.',
     items: [
       {
         id: 'submit',
-        label: 'Tápérték-javítási javaslat',
-        description: 'Válassz élelmiszert, és javasolj ellenőrizhető tápérték-javítást.',
+        label: 'Élelmiszeradat-javítási javaslat',
+        description: 'Javasolj ellenőrizhető tápérték- vagy allergénjavítást egy élelmiszerhez.',
         href: '/nutrition-corrections/new',
         icon: 'suggest',
       },
@@ -27,7 +28,7 @@ const sections = [
       {
         id: 'moderation',
         label: 'Javaslatok moderálása',
-        description: 'Hasonlítsd össze és bíráld el a közösség tápérték-javításait.',
+        description: 'Hasonlítsd össze és bíráld el a közösség élelmiszeradat-javításait.',
         href: '/moderator/nutrition-corrections',
         icon: 'review',
         management: true,

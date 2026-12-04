@@ -16,7 +16,8 @@ import {
 import { PrismaService } from '../prisma/prisma.service'
 import { AuditService } from '../audit/audit.service'
 import { FoodsService } from '../foods/foods.service'
-import { normalizeStoredNutrition, parseNutrition } from '../foods/food-json.schema'
+import { normalizeStoredNutrition, parseAllergens, parseNutrition } from '../foods/food-json.schema'
+import type { FoodCorrectionKind } from '@kajai/types'
 import { validateNutrition } from '../foods/nutrition-validation'
 import { hasMinRole, RegisteredRole } from '../auth/role-hierarchy'
 import {
@@ -32,6 +33,8 @@ const correctionSelect = {
   reviewedById: true,
   originalNutrition: true,
   proposedNutrition: true,
+  originalAllergens: true,
+  proposedAllergens: true,
   foodUpdatedAt: true,
   foodAuditVersion: true,
   reason: true,
@@ -46,6 +49,19 @@ const correctionSelect = {
   reviewedBy: { select: { id: true, name: true } },
 } satisfies Prisma.FoodNutritionCorrectionSelect
 
+function withKind<
+  T extends { originalNutrition: unknown; proposedNutrition: unknown; proposedAllergens?: unknown },
+>(row: T): T & { kind: FoodCorrectionKind } {
+  // Old rows have SQL NULL allergen snapshots. Allergen-only rows preserve the raw nutrition snapshot.
+  const kind: FoodCorrectionKind =
+    row.proposedAllergens == null
+      ? 'NUTRITION'
+      : isDeepStrictEqual(row.originalNutrition, row.proposedNutrition)
+        ? 'ALLERGEN'
+        : 'COMBINED'
+  return { ...row, kind }
+}
+
 @Injectable()
 export class NutritionCorrectionsService {
   constructor(
@@ -56,23 +72,35 @@ export class NutritionCorrectionsService {
 
   async submit(foodItemId: string, dto: SubmitNutritionCorrectionDto, actorId: string) {
     const reason = this.reason(dto.reason)
-    const patch = this.nutritionObject(dto.nutrition)
-    if (!Object.keys(patch).length)
-      throw new BadRequestException('A javaslat nem tartalmaz módosítást.')
+    const patch = dto.nutrition === undefined ? undefined : this.nutritionObject(dto.nutrition)
+    const allergenPatch =
+      dto.allergens === undefined ? undefined : this.allergenObject(dto.allergens)
     return this.transaction(async (tx) => {
       await this.actor(tx, actorId, Role.USER)
       await this.foods.lockForUpdate(tx, foodItemId)
       const food = await tx.foodItem.findUniqueOrThrow({ where: { id: foodItemId } })
-      const original = normalizeStoredNutrition(food.nutrition)
-      // No implicit g/ml conversion: the stored base must stay unchanged.
-      if (patch.unit !== undefined && patch.unit !== (original.unit ?? 'g')) {
-        throw new BadRequestException(
-          'A tápérték egysége javítási javaslattal nem változtatható meg; ehhez teljes, ellenőrzött egységváltás szükséges.',
-        )
+      let proposedNutrition: Prisma.JsonValue = food.nutrition
+      let nutritionChanged = false
+      if (patch !== undefined) {
+        const original = normalizeStoredNutrition(food.nutrition)
+        // No implicit g/ml conversion: the stored base must stay unchanged.
+        if (patch.unit !== undefined && patch.unit !== (original.unit ?? 'g')) {
+          throw new BadRequestException(
+            'A tápérték egysége javítási javaslattal nem változtatható meg; ehhez teljes, ellenőrzött egységváltás szükséges.',
+          )
+        }
+        const proposed = this.nutritionObject({ ...original, ...patch })
+        nutritionChanged = !isDeepStrictEqual(original, proposed)
+        if (nutritionChanged) proposedNutrition = proposed as Prisma.JsonObject
       }
-      const proposed = this.nutritionObject({ ...original, ...patch })
-      if (isDeepStrictEqual(original, proposed))
-        throw new BadRequestException('A javaslat megegyezik a jelenlegi tápértékkel.')
+      let proposedAllergens: Record<string, unknown> | undefined
+      if (allergenPatch !== undefined) {
+        const original = food.allergens === null ? {} : this.allergenObject(food.allergens)
+        const proposed = this.allergenObject({ ...original, ...allergenPatch })
+        if (!isDeepStrictEqual(original, proposed)) proposedAllergens = proposed
+      }
+      if (!nutritionChanged && proposedAllergens === undefined)
+        throw new BadRequestException('A javaslat nem tartalmaz tényleges módosítást.')
       const existing = await tx.foodNutritionCorrection.findFirst({
         where: { foodItemId, submittedById: actorId, status: NutritionCorrectionStatus.PENDING },
         select: { id: true },
@@ -85,7 +113,20 @@ export class NutritionCorrectionsService {
           submittedById: actorId,
           reason,
           originalNutrition: food.nutrition === null ? Prisma.DbNull : food.nutrition,
-          proposedNutrition: proposed as Prisma.InputJsonObject,
+          proposedNutrition:
+            proposedNutrition === null
+              ? Prisma.JsonNull
+              : (proposedNutrition as Prisma.InputJsonValue),
+          originalAllergens:
+            proposedAllergens === undefined
+              ? Prisma.DbNull
+              : food.allergens === null
+                ? Prisma.JsonNull
+                : food.allergens,
+          proposedAllergens:
+            proposedAllergens === undefined
+              ? Prisma.DbNull
+              : (proposedAllergens as Prisma.InputJsonObject),
           foodUpdatedAt: food.updatedAt,
           foodAuditVersion: await this.auditVersion(tx, foodItemId),
         },
@@ -96,9 +137,14 @@ export class NutritionCorrectionsService {
         recordId: created.id,
         action: 'CREATE',
         userId: actorId,
-        newValue: { status: created.status, foodItemId, submittedAt: created.submittedAt },
+        newValue: {
+          status: created.status,
+          foodItemId,
+          submittedAt: created.submittedAt,
+          kind: withKind(created).kind,
+        },
       })
-      return created
+      return withKind(created)
     })
   }
 
@@ -152,7 +198,10 @@ export class NutritionCorrectionsService {
           skip: (page - 1) * limit,
           take: limit,
         })
-        return { data, meta: { page, limit, total, totalPages: Math.ceil(total / limit) } }
+        return {
+          data: data.map(withKind),
+          meta: { page, limit, total, totalPages: Math.ceil(total / limit) },
+        }
       },
       { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
     )
@@ -182,9 +231,15 @@ export class NutritionCorrectionsService {
                   ? 'Saját javaslatot nem bírálhatsz el.'
                   : null
         return {
-          ...correction,
+          ...withKind(correction),
           currentFood: food
-            ? { id: food.id, name: food.name, nutrition: food.nutrition, updatedAt: food.updatedAt }
+            ? {
+                id: food.id,
+                name: food.name,
+                nutrition: food.nutrition,
+                allergens: food.allergens,
+                updatedAt: food.updatedAt,
+              }
             : null,
           isStale: stale,
           canApprove: approvalBlockedReason === null,
@@ -207,19 +262,21 @@ export class NutritionCorrectionsService {
         throw new ConflictException(
           'Az élelmiszer időközben megváltozott. A javaslatot újra meg kell vizsgálni vagy el kell utasítani.',
         )
-      const nutrition = this.nutritionObject(correction.proposedNutrition)
-      if (
-        nutrition.unit !== undefined &&
-        nutrition.unit !== (normalizeStoredNutrition(food.nutrition).unit ?? 'g')
-      ) {
-        throw new BadRequestException('A javaslat nem változtathatja meg a tápérték egységét.')
+      const kind = withKind(correction).kind
+      const data: Prisma.FoodItemUpdateInput = {}
+      if (kind !== 'ALLERGEN') {
+        const nutrition = this.nutritionObject(correction.proposedNutrition)
+        if (
+          nutrition.unit !== undefined &&
+          nutrition.unit !== (normalizeStoredNutrition(food.nutrition).unit ?? 'g')
+        ) {
+          throw new BadRequestException('A javaslat nem változtathatja meg a tápérték egységét.')
+        }
+        data.nutrition = nutrition as Prisma.InputJsonObject
       }
-      await this.foods.updateWithAuditTx(
-        tx,
-        food,
-        { nutrition: nutrition as Prisma.InputJsonObject },
-        actorId,
-      )
+      if (kind !== 'NUTRITION')
+        data.allergens = this.allergenObject(correction.proposedAllergens) as Prisma.InputJsonObject
+      await this.foods.updateWithAuditTx(tx, food, data, actorId)
       return this.decide(tx, correction, actorId, NutritionCorrectionStatus.APPROVED)
     })
   }
@@ -258,12 +315,13 @@ export class NutritionCorrectionsService {
       oldValue: { status: correction.status },
       newValue: {
         status,
+        kind: withKind(correction).kind,
         reviewedById: actorId,
         reviewedAt: updated.reviewedAt,
         ...(rejectionReason ? { rejectionReason } : {}),
       },
     })
-    return updated
+    return withKind(updated)
   }
 
   private async pending(tx: Prisma.TransactionClient, id: string, actorId: string) {
@@ -301,6 +359,8 @@ export class NutritionCorrectionsService {
     return (
       correction.foodUpdatedAt.getTime() !== food.updatedAt.getTime() ||
       !isDeepStrictEqual(correction.originalNutrition, food.nutrition) ||
+      (correction.proposedAllergens != null &&
+        !isDeepStrictEqual(correction.originalAllergens, food.allergens)) ||
       correction.foodAuditVersion !== (await this.auditVersion(tx, food.id))
     )
   }
@@ -311,6 +371,12 @@ export class NutritionCorrectionsService {
     const nutrition = parseNutrition(value)!
     validateNutrition(nutrition)
     return nutrition
+  }
+
+  private allergenObject(value: unknown) {
+    if (!value || typeof value !== 'object' || Array.isArray(value))
+      throw new BadRequestException('Az allergens mezőt objektumként kell megadni.')
+    return parseAllergens(value)!
   }
 
   private reason(value: string) {

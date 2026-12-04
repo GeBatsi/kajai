@@ -18,7 +18,7 @@ import {
   statusLabels,
   date,
 } from './shared'
-import { Comparison } from './comparison'
+import { CorrectionComparison, KindBadge } from './allergen-comparison'
 export function CorrectionList({ moderator = false }: { moderator?: boolean }) {
   const s = useCorrectionSession(moderator)
   const [filters, setFilters] = useState<Filters>({
@@ -154,6 +154,7 @@ export function CorrectionList({ moderator = false }: { moderator?: boolean }) {
                       </td>
                       <td className="block p-4 md:table-cell">
                         <StatusBadge status={row.status} />
+                        <KindBadge row={row} />
                         <p className="mt-2 text-sm">Beküldve: {date(row.submittedAt)}</p>
                       </td>
                       <td className="block break-words p-4 text-sm md:table-cell">
@@ -227,7 +228,7 @@ export function CorrectionList({ moderator = false }: { moderator?: boolean }) {
 function OwnDetails({ row }: { row: Correction }) {
   return (
     <div className="mt-5">
-      <Comparison original={row.originalNutrition} proposed={row.proposedNutrition} />
+      <CorrectionComparison row={row} />
     </div>
   )
 }
