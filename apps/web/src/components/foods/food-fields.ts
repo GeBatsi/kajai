@@ -1,4 +1,5 @@
 import type { Allergen, Nutrition } from '@kajai/types'
+import allergenData from '@kajai/types/allergen-keys.json'
 
 const nutritionKeys: readonly (keyof Nutrition | 'per' | 'unit')[] = [
   'energyKcal',
@@ -28,7 +29,7 @@ const allergenLabels: Record<keyof Allergen, string> = {
   sulphites: 'Kén-dioxid és szulfitok',
   molluscs: 'Puhatestűek',
 }
-const allergenKeys = Object.keys(allergenLabels) as (keyof Allergen)[]
+const allergenKeys = allergenData.keys as (keyof Allergen)[]
 
 export const allergenOptions = allergenKeys.map((key) => ({ key, label: allergenLabels[key] }))
 

@@ -1,5 +1,6 @@
 import { BadRequestException } from '@nestjs/common'
 import type { Allergen, Nutrition } from '@kajai/types'
+import allergenData from '@kajai/types/allergen-keys.json'
 
 const nutritionFields: Record<keyof Nutrition | 'per' | 'unit', 'nullable' | 'per' | 'unit'> = {
   energyKcal: 'nullable',
@@ -13,22 +14,10 @@ const nutritionFields: Record<keyof Nutrition | 'per' | 'unit', 'nullable' | 'pe
   per: 'per',
   unit: 'unit',
 }
-const allergenFields: Record<keyof Allergen, true> = {
-  gluten: true,
-  milk: true,
-  egg: true,
-  soy: true,
-  nuts: true,
-  peanuts: true,
-  fish: true,
-  shellfish: true,
-  sesame: true,
-  celery: true,
-  mustard: true,
-  lupin: true,
-  sulphites: true,
-  molluscs: true,
-}
+const allergenFields = Object.fromEntries(allergenData.keys.map((key) => [key, true])) as Record<
+  keyof Allergen,
+  true
+>
 
 function parseObject(value: unknown, field: string): Record<string, unknown> | null | undefined {
   if (typeof value === 'string') {

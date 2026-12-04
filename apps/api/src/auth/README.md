@@ -5,7 +5,7 @@ a NextAuth által több cookie-ba darabolt sessiont is. A telepített NextAuth v
 alapértelmezett titkosított tokenformátumát használja, és ellenőrzi a lejáratot.
 
 A tokenből csak az ellenőrzött `userId` szolgál azonosításra. A guard minden
-védett kérésnél az adatbázisból tölti be az aktuális `id` és `role` értéket,
+védett kérésnél az adatbázisból tölti be az aktuális `id`, `role` és `bannedAt` értéket,
 és ezekkel állítja be a `request.user`-t. A `RolesGuard` ezután ellenőrzi az
 adott végpont által megengedett szerepköröket. A kliens `x-user-id` és
 `x-user-role` fejléceit egyik guard sem használja.
@@ -13,16 +13,8 @@ adott végpont által megengedett szerepköröket. A kliens `x-user-id` és
 - Hiányzó, érvénytelen vagy lejárt session, illetve törölt felhasználó: **401**.
 - Hitelesített, de elégtelen jogosultságú felhasználó: **403**.
 - A szerepkör változása a következő védett kérésnél érvényesül.
+- Tiltott (`bannedAt !== null`) vagy `GUEST` felhasználó: **403**.
 - A korábban nyilvános lekérdezések továbbra is nyilvánosak.
-
-## Session élettartama (KAI-16)
-
-- A session **csúszó**: 30 nap inaktivitás után jár le
-  (`SESSION_MAX_AGE_SECONDS`, `apps/web/src/lib/auth.ts`).
-- Minden `GET /api/auth/session` hívás (a `SessionProvider` oldalbetöltéskor és
-  ablakfókuszkor hívja) újra kiadja a titkosított `kajai-session` sütit friss
-  lejárattal. Külön backend access / refresh token nincs.
-- Teszt: `pnpm --filter @kajai/web test:session-refresh`.
 
 ## Konfiguráció
 
@@ -37,7 +29,9 @@ adott végpont által megengedett szerepköröket. A kliens `x-user-id` és
   A session cookie-nak el kell jutnia az API-hoz. A jelenlegi host-only cookie
   használható például `localhost:4000` és `localhost:3001` között; két különböző
   hostnévnél megfelelő proxy vagy külön megtervezett cookie-beállítás szükséges.
-- Új adatbázis-migráció nem szükséges.
+- Az új kód telepítése előtt alkalmazandó:
+  `20261118120000_add_user_ban_fields`. Két nullable oszlopot ad hozzá;
+  adatbázis-reset vagy adatátírás nem szükséges. A Prisma klienst újra kell generálni.
 
 ## Tesztek
 
@@ -47,5 +41,9 @@ pnpm --filter @kajai/api test:auth
 
 A tesztek a webalkalmazás telepített NextAuth-kódolójával készítik a sessiont.
 Valódi HTTP-kérésekkel ellenőrzik az alapanyagok, összetevők, boltok és
-termékelérhetőségek mind a 14 érintett módosító végpontját. A tesztadatbázis
-szimulált; a felhasználókezelő végpontokat ez a tesztcsomag nem módosítja.
+termékelérhetőségek módosító végpontjait, a védett historyt és a publikus
+lekérdezéseket. A `rbac.integration.spec.ts` a valódi `AuthModule` globális
+guardjait, Users CRUD-ját, sajátprofil- és auth-folyamatait teszteli.
+Az adatbázis- és email I/O szimulált; éles adatbázist nem módosít.
+
+Részletes implementációs és ellenőrzési jegyzőkönyv: `docs/KAI-77-phase-1.md`.

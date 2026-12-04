@@ -11,7 +11,7 @@ function load(name, overrides = {}) {
   loaded.require = (key) => overrides[key] ?? require(key)
   loaded._compile(
     ts.transpileModule(fs.readFileSync(file, 'utf8'), {
-      compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+      compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true },
     }).outputText,
     file,
   )

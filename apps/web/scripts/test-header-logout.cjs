@@ -1,4 +1,5 @@
 /* eslint-disable @typescript-eslint/no-require-imports -- Node CommonJS test harness for the existing TypeScript compiler. */
+// Ported from origin/dev (625df2d); only the current label and new Header imports are adapted.
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
@@ -17,6 +18,10 @@ const overrides = {
     signOut: async (options) => signOutCalls.push(options),
   },
   'next/image': { __esModule: true, default: () => null },
+  'next/link': { __esModule: true, default: () => null },
+  '@/lib/admin-permissions': { canAccessAdmin: () => false },
+  'next/navigation': { usePathname: () => '/' },
+  '@/lib/recipe-book-navigation': { canAccessRecipeBook: () => false, isRecipeBookPath: () => false },
 }
 const originalRequire = loaded.require.bind(loaded)
 loaded.require = (name) => (Object.hasOwn(overrides, name) ? overrides[name] : originalRequire(name))
@@ -34,7 +39,7 @@ loaded._compile(
 )
 const Header = loaded.exports.default
 
-// Header has no own hooks besides the mocked useSession, so it can be called directly.
+// Session and pathname are mocked; Header has no local React state, so it can be called directly.
 function logoutButton() {
   const found = []
   const walk = (node) => {
@@ -44,7 +49,7 @@ function logoutButton() {
     walk(node.props?.children)
   }
   walk(Header({ onLoginClick: () => {} }))
-  return found.find((button) => button.props.children === 'kijentkezés')
+  return found.find((button) => button.props.children === 'Kijelentkezés')
 }
 
 test('logout signs out of NextAuth even when the API is unreachable', async () => {

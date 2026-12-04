@@ -7,9 +7,10 @@ const { test } = require('node:test')
 const ts = require('typescript')
 const file = path.resolve(__dirname, '../src/components/foods/food-fields.ts')
 const loaded = new Module(file, module)
+loaded.paths = Module._nodeModulePaths(path.dirname(file))
 loaded._compile(
   ts.transpileModule(fs.readFileSync(file, 'utf8'), {
-    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true },
   }).outputText,
   file,
 )

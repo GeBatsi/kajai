@@ -30,7 +30,12 @@ function loadSource(relativePath, overrides = {}) {
 }
 
 const permissions = loadSource('lib/food-permissions.ts')
+const recipeNavigation = loadSource('lib/recipe-book-navigation.ts', {
+  './food-permissions': permissions,
+  './correction-nutrition': loadSource('lib/correction-nutrition.ts'),
+})
 let dbRole = 'USER'
+let bannedAt = null
 let dbError
 let databaseReads = 0
 const { getAuthOptions } = loadSource('lib/auth.ts', {
@@ -40,9 +45,9 @@ const { getAuthOptions } = loadSource('lib/auth.ts', {
       user: {
         findUnique: async (query) => {
           databaseReads++
-          assert.deepEqual(query, { where: { id: 'test-user' }, select: { role: true } })
+          assert.deepEqual(query, { where: { id: 'test-user' }, select: { role: true, bannedAt: true } })
           if (dbError) throw dbError
-          return dbRole === null ? null : { role: dbRole }
+          return dbRole === null ? null : { role: dbRole, bannedAt }
         },
       },
     },
@@ -72,6 +77,7 @@ const HomePage = loadSource('app/page.tsx', {
   '@/components/profile/calorie-progress-bar': { CalorieProgressBar: () => null },
   '@/components/profile/macro-donut-chart': { MacroDonutChart: () => null },
   '@/lib/food-permissions': permissions,
+  '@/lib/admin-permissions': loadSource('lib/admin-permissions.ts'),
 }).default
 
 let token = { userId: 'test-user', role: 'ADMIN' }
@@ -100,12 +106,15 @@ const FoodLayout = loadSource('app/moderator/foods/layout.tsx', {
 function assertButtons(visible) {
   const html = renderToStaticMarkup(React.createElement(HomePage))
   assert.equal(html.includes('href="/settings/profile"'), Boolean(uiSession))
-  assert.equal(html.includes('href="/moderator/foods/new"'), visible)
-  assert.equal(html.includes('href="/moderator/foods/edit"'), visible)
+  assert.equal(html.includes('href="/moderator/foods/new"'), false)
+  assert.equal(html.includes('href="/moderator/foods/edit"'), false)
+  const links = recipeNavigation.recipeBookSections(uiSession?.user).flatMap(section => section.items.map(item => item.href))
+  assert.equal(links.includes('/moderator/foods/new'), visible)
+  assert.equal(links.includes('/moderator/foods/edit'), visible)
 }
 
 for (const role of ['ADMIN', 'MODERATOR', 'USER', 'GUEST', undefined, 'UNKNOWN', 'admin']) {
-  test(`home page buttons for ${role}`, () => {
+  test(`home has no management shortcuts; recipe book permissions for ${role}`, () => {
     uiSession = { user: { id: 'test-user', name: 'Test', email: 'test@example.com', role } }
     assertButtons(role === 'ADMIN' || role === 'MODERATOR')
   })
@@ -126,7 +135,7 @@ for (const role of ['ADMIN', 'MODERATOR', 'USER', 'GUEST', null]) {
       const result = await FoodLayout({ children })
       assert.ok(renderToStaticMarkup(result).includes('protected-form'))
     } else {
-      await assert.rejects(FoodLayout({ children }), (error) => error.destination === '/')
+      await assert.rejects(FoodLayout({ children }), (error) => error.destination === (role === null ? '/login' : '/'))
     }
   })
 }
@@ -179,5 +188,19 @@ test('database failure cannot fall back to an old ADMIN role', async () => {
     await assert.rejects(FoodLayout({ children: 'editor' }), (error) => error === dbError)
   } finally {
     dbError = undefined
+  }
+})
+
+test('a banned admin loses management buttons and direct page access', async () => {
+  dbRole = 'ADMIN'
+  bannedAt = new Date()
+  token = { userId: 'test-user', role: 'ADMIN' }
+  try {
+    uiSession = await sessionForToken(await getAuthOptions())
+    assertButtons(false)
+    assert.equal(uiSession.user.isBanned, true)
+    await assert.rejects(FoodLayout({ children: 'editor' }), (error) => error.destination === '/login')
+  } finally {
+    bannedAt = null
   }
 })
