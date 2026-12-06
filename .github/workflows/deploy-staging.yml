@@ -49,7 +49,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Deploy
-        run: npx --yes @railway/cli@3 up --ci --service "$RAILWAY_SERVICE"
+        run: npx --yes @railway/cli@5 up --ci --service "$RAILWAY_SERVICE"
       - name: Health check
         if: vars.STAGING_API_URL != ''
         run: |
@@ -71,7 +71,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Deploy
-        run: npx --yes @railway/cli@3 up --ci --service "$RAILWAY_SERVICE"
+        run: npx --yes @railway/cli@5 up --ci --service "$RAILWAY_SERVICE"
       - name: Health check
         if: vars.STAGING_WEB_URL != ''
         run: |
