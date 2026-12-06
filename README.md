@@ -15,7 +15,7 @@
 | Keresés | Meilisearch |
 | AI | OpenAI GPT-4o, Vision |
 | Tárolás | Cloudflare R2 / S3 |
-| Deploy | Vercel (web) + Railway (api) |
+| Deploy | Railway (web + api, staging) |
 
 ## Gyors start
 
