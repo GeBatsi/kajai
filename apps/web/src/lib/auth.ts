@@ -6,11 +6,13 @@ import { SignJWT, importPKCS8 } from 'jose'
 import { prisma } from './prisma'
 import { appleFirstLoginName } from './apple-signin'
 
+// The .p8 key may be stored on one line with literal \n escapes (env files, dashboards) or as-is.
+function applePrivateKeyPem(): string {
+  return process.env.APPLE_PRIVATE_KEY!.replace(/\\n/g, '\n').trim()
+}
+
 async function getAppleClientSecret(): Promise<string> {
-  const privateKey = await importPKCS8(
-    process.env.APPLE_PRIVATE_KEY!.replace(/\\n/g, '\n'),
-    'ES256',
-  )
+  const privateKey = await importPKCS8(applePrivateKeyPem(), 'ES256')
   return new SignJWT({})
     .setProtectedHeader({ alg: 'ES256', kid: process.env.APPLE_KEY_ID! })
     .setIssuer(process.env.APPLE_TEAM_ID!)
@@ -25,16 +27,36 @@ async function getAppleClientSecret(): Promise<string> {
 // re-issues the encrypted httpOnly cookie with a fresh expiry, so this is the inactivity limit.
 export const SESSION_MAX_AGE_SECONDS = 30 * 24 * 60 * 60
 
-let _appleSecret: string | null = null
+// Resolved once per process: env vars only change with a restart. A broken key must not take down
+// every auth endpoint (Google and e-mail login included), so it is logged once and Apple is left out.
+let appleSecretPromise: Promise<string | null> | undefined
 
-async function resolveAppleSecret(): Promise<string | null> {
-  if (_appleSecret) return _appleSecret
-  if (process.env.APPLE_SECRET) return process.env.APPLE_SECRET
-  if (process.env.APPLE_PRIVATE_KEY && process.env.APPLE_TEAM_ID && process.env.APPLE_KEY_ID) {
-    _appleSecret = await getAppleClientSecret()
-    return _appleSecret
+// Describes the key without revealing it, so a misconfigured value can be diagnosed from the logs.
+function describeKeyShape(): string {
+  const pem = applePrivateKeyPem()
+  return [
+    `${pem.length} chars`,
+    `${pem.split('\n').length} lines`,
+    `header ${pem.startsWith('-----BEGIN PRIVATE KEY-----') ? 'ok' : 'missing'}`,
+    `footer ${pem.endsWith('-----END PRIVATE KEY-----') ? 'ok' : 'missing'}`,
+  ].join(', ')
+}
+
+function resolveAppleSecret(): Promise<string | null> {
+  if (process.env.APPLE_SECRET) return Promise.resolve(process.env.APPLE_SECRET)
+  if (!process.env.APPLE_PRIVATE_KEY || !process.env.APPLE_TEAM_ID || !process.env.APPLE_KEY_ID) {
+    return Promise.resolve(null)
   }
-  return null
+  appleSecretPromise ??= getAppleClientSecret().catch((error: unknown) => {
+    const reason = (error as { code?: string } | null)?.code ?? String(error)
+    console.error(
+      `[auth] APPLE_PRIVATE_KEY could not be read (${reason}); Apple sign-in is disabled. ` +
+        'Expected the whole .p8 file, on one line with \\n escapes or with real line breaks. ' +
+        `Value shape: ${describeKeyShape()}.`,
+    )
+    return null
+  })
+  return appleSecretPromise
 }
 
 export async function getAuthOptions(): Promise<NextAuthOptions> {

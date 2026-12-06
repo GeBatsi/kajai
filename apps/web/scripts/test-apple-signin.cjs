@@ -154,6 +154,53 @@ test('Apple provider is disabled without credentials', async () => {
   }
 })
 
+// A fresh module instance per case, because the resolved Apple secret is cached per process.
+async function providersWithKey(privateKey) {
+  const { getAuthOptions: freshAuthOptions } = loadSource('lib/auth.ts', {
+    './prisma': { prisma },
+    './apple-signin': appleSignin,
+  })
+  const saved = { ...process.env }
+  delete process.env.APPLE_SECRET
+  Object.assign(process.env, { APPLE_PRIVATE_KEY: privateKey, APPLE_TEAM_ID: 'TEAM123', APPLE_KEY_ID: 'KEY123' })
+  const errors = []
+  const originalError = console.error
+  console.error = (message) => errors.push(String(message))
+  try {
+    await freshAuthOptions()
+    const { providers } = await freshAuthOptions()
+    return { ids: providers.map((provider) => provider.id), errors }
+  } finally {
+    console.error = originalError
+    process.env = saved
+  }
+}
+
+const validPem = require('node:crypto')
+  .generateKeyPairSync('ec', { namedCurve: 'P-256' })
+  .privateKey.export({ type: 'pkcs8', format: 'pem' })
+
+test('a broken Apple key disables only Apple, logs once and never leaks the key', async () => {
+  const truncated = validPem.split('\n').slice(0, 2).join('\n')
+  const { ids, errors } = await providersWithKey(truncated)
+  assert.ok(ids.includes('google') && ids.includes('credentials'))
+  assert.ok(!ids.includes('apple'))
+  assert.equal(errors.length, 1)
+  assert.match(errors[0], /APPLE_PRIVATE_KEY could not be read .*header ok, footer missing/)
+  assert.ok(!errors[0].includes(validPem.split('\n')[1]))
+})
+
+for (const [form, key] of [
+  ['one line with \n escapes', validPem.trim().split('\n').join('\n')],
+  ['real line breaks', validPem],
+]) {
+  test(`a valid Apple key is accepted as ${form}`, async () => {
+    const { ids, errors } = await providersWithKey(key)
+    assert.ok(ids.includes('apple'))
+    assert.deepEqual(errors, [])
+  })
+}
+
 test('on HTTPS the PKCE cookie survives Apple\'s cross-site form_post', async () => {
   const { cookies } = await withEnv('https://kajai.hu', getAuthOptions)
   assert.deepEqual(cookies.pkceCodeVerifier, {
