@@ -25,10 +25,12 @@ adott végpont által megengedett szerepköröket. A kliens `x-user-id` és
   ezzel az originnel kell egyeznie; hiányzó vagy eltérő eredetnél **403** a válasz.
   Ez a cookie-alapú műveletek CSRF-védelme. A böngésző az `Origin` fejlécet
   automatikusan küldi; a frontendnek nem kell kézzel beállítania.
-- A frontend továbbra is `credentials: 'include'` beállítással hívja az API-t.
-  A session cookie-nak el kell jutnia az API-hoz. A jelenlegi host-only cookie
-  használható például `localhost:4000` és `localhost:3001` között; két különböző
-  hostnévnél megfelelő proxy vagy külön megtervezett cookie-beállítás szükséges.
+- A session cookie-nak el kell jutnia az API-hoz. A cookie host-only, ezért a
+  böngésző az API-t a frontend saját címén hívja: a `/backend/api/*` kéréseket a
+  frontend továbbítja az API `/api/*` útvonalára (`apps/web/next.config.mjs`).
+  Így minden környezetben ugyanaz az út, akkor is, ha a frontend és az API két
+  külön hostnéven fut (KAI-91). Az `Origin` fejléc ilyenkor a frontendé, ezért a
+  CSRF-ellenőrzés változatlanul a `NEXTAUTH_URL`-hez hasonlít.
 - Az új kód telepítése előtt alkalmazandó:
   `20261118120000_add_user_ban_fields`. Két nullable oszlopot ad hozzá;
   adatbázis-reset vagy adatátírás nem szükséges. A Prisma klienst újra kell generálni.

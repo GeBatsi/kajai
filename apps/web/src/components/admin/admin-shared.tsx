@@ -10,7 +10,8 @@ import { adminErrorMessage, adminErrorStatus } from '@/lib/admin-users-api'
 
 export function useAdminSession() {
   const { data: session, status, update } = useSession()
-  return { session, status, update, actorId: session?.user.id ?? '', allowed: status === 'authenticated' && canAccessAdmin(session?.user) }
+  // update() reports "loading" while it refreshes a still valid session: keep the page mounted (KAI-91).
+  return { session, status, update, actorId: session?.user.id ?? '', allowed: status !== 'unauthenticated' && canAccessAdmin(session?.user) }
 }
 
 export function useAdminAction() {
@@ -43,9 +44,12 @@ export function AccessState({ loading = false }: { loading?: boolean }) {
 export function ApiError({ error, retry }: { error: unknown; retry?: () => void }) {
   const { update } = useAdminSession()
   const status = adminErrorStatus(error)
+  // Once per failed response: update() changes after every refresh, so depending on it looped (KAI-91).
+  const refresh = useRef(update)
+  refresh.current = update
   useEffect(() => {
-    if (status === 401 || status === 403) void update().catch(() => {})
-  }, [status, update])
+    if (status === 401 || status === 403) void refresh.current().catch(() => {})
+  }, [error, status])
   return <div role="alert" className="space-y-3 rounded-md border border-destructive/40 bg-destructive/5 p-4 text-sm">
     <p>{adminErrorMessage(error)}</p>
     {status === 401 ? <Button asChild variant="outline"><Link href="/login">Bejelentkezés</Link></Button>
