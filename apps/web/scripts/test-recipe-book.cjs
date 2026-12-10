@@ -182,11 +182,13 @@ test('CorrectionShell replaces the duplicate menu with one recipe-book back link
 test('food create returns to recipe book without changing the form or API base', () => {
   let props
   const Form = input => { props = input; return null }
-  const Page = load('app/moderator/foods/new/page.tsx', { '@/components/foods/food-form': { __esModule: true, default: Form } }).default
+  const api = load('lib/api.ts')
+  const Page = load('app/moderator/foods/new/page.tsx', { '@/components/foods/food-form': { __esModule: true, default: Form }, '@/lib/api': api }).default
   renderToStaticMarkup(React.createElement(Page))
   assert.equal(props.backHref, '/recipe-book')
   assert.equal(props.title, 'Alapanyag létrehozása')
-  assert.ok(props.apiBaseUrl)
+  // The browser reaches the API through the web's own origin (KAI-91).
+  assert.equal(props.apiBaseUrl, api.API_BASE_URL)
 })
 test('food picker returns to recipe book; a concrete editor still returns to the picker', () => {
   const react = { ...React, useState: value => [value, () => {}], useEffect: () => {} }

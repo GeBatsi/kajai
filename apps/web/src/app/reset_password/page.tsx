@@ -4,6 +4,7 @@ import { Suspense, useState } from 'react'
 import Link from 'next/link'
 import { useSearchParams } from 'next/navigation'
 import Header from '@/components/layout/Header'
+import { API_BASE_URL } from '@/lib/api'
 
 export default function ResetPasswordPage() {
   return (
@@ -77,8 +78,7 @@ function ResetPasswordPageContent() {
 
     setIsLoading(true)
 
-    const backEndUrl =
-      process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001'
+    const backEndUrl = API_BASE_URL
 
     try {
       const response = await fetch(

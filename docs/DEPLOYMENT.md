@@ -57,11 +57,15 @@ Mindkét service-en: Settings → Config-as-code → *Railway Config File* = a s
 `web` – config: `/apps/web/railway.json`. Változók:
 
 - `DATABASE_URL=${{Postgres.DATABASE_URL}}`, `NEXTAUTH_URL` (a web saját, állandó címe), `NEXTAUTH_SECRET`
-  (ugyanaz, mint az API-n), `NEXT_PUBLIC_API_URL` (a staging API címe), `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`
+  (ugyanaz, mint az API-n), `NEXT_PUBLIC_API_URL` (a staging API címe, lásd lent), `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`
 - Apple Sign-In: `NEXT_PUBLIC_APPLE_ENABLED=true`, `APPLE_ID`, `APPLE_TEAM_ID`, `APPLE_KEY_ID`, `APPLE_PRIVATE_KEY`
 - `PORT=4000`
 - A `NEXT_PUBLIC_*` értékek **build közben** kerülnek a kliens kódba: a Railway a service változóit a Dockerfile
   `ARG`-jainak átadja, de módosításuk után újra kell buildelni (új deploy).
+- A böngésző az API-t **nem közvetlenül** hívja, hanem a web saját címén: a `/backend/api/*` kéréseket a web
+  továbbítja a `NEXT_PUBLIC_API_URL`-re (`apps/web/next.config.mjs`). Így a host-only `kajai-session` süti
+  eljut az API-hoz akkor is, ha a web és az API két külön címen fut. Két `*.up.railway.app` cím között közös süti
+  nem is lehetséges, mert az `up.railway.app` nyilvános utótag (KAI-91).
 - Settings → Networking → *Generate Domain* (port 4000) → ez a `STAGING_WEB_URL` és a `NEXTAUTH_URL`
 - Visszatérési címek: Google OAuth kliens → `https://<staging-web>/api/auth/callback/google`;
   Apple Services ID → Domain: `<staging-web>`, Return URL: `https://<staging-web>/api/auth/callback/apple`
