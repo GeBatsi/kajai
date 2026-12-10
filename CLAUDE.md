@@ -103,6 +103,12 @@ Never add permissions outside this hierarchy without explicit confirmation.
 - Cloud: `gebatsi.atlassian.net`
 - Jira issue descriptions use **ADF format** (`contentFormat: "adf"`) — never write plain markdown into description fields
 - Acceptance criteria live under `### ✅ Elfogadási kritériumok` as ADF taskList nodes
+- Every new issue (Story, Task, Bug) gets all three at creation:
+  - a parent Epic (`parent`; list them with `project = KAI AND issuetype = Epic`, and if none fits, create a new Epic first);
+  - story points (`Story point estimate`, `customfield_10016`);
+  - the active sprint (`createJiraIssue` with `assignToSprint: "active"`, or `customfield_10020: <sprint id>`).
+  Never create sub-tasks.
+- After creating an issue, read back `parent`, `customfield_10016` and `customfield_10020`, requesting them explicitly via `fields`, because the create/edit response does not include them. It is done only when the Sprint field holds a sprint with state `active`. Details: playbook `topics/process-jira.md` ("Új jegy: mindig Epic alá, sub-task soha").
 
 ### Language & communication
 - Code, comments, and commit messages: **English**
