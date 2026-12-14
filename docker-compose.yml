@@ -8,7 +8,7 @@
 # Portok: web 4000, api 4001, postgres 5432, redis 6379, meilisearch 7700.
 # A titkos értékeket (Google OAuth, levelezés, tárhely S3_* stb.) a gyökér .env fájlból
 # veszi (cp .env.local .env), ld. .env.example. Minden kulcs név szerint szerepel lent;
-# .env nélkül helykitöltő értékekkel indul (képfeltöltés, levél, Google-belépés ilyenkor nem megy).
+# NEXTAUTH_SECRET és NEXTAUTH_URL kötelező; a többi kulcs helykitöltő lehet.
 # A közös Neon dev adatbázis helyett itt saját helyi Postgres fut.
 
 name: kajai
@@ -70,11 +70,11 @@ services:
       REDIS_URL: redis://redis:6379
       MEILISEARCH_HOST: http://meilisearch:7700
       API_PORT: '4001'
-      NEXTAUTH_URL: http://localhost:4000
-      NEXTAUTH_SECRET: ${NEXTAUTH_SECRET:-kajai-docker-dev-secret}
+      NEXTAUTH_URL: ${NEXTAUTH_URL:?NEXTAUTH_URL is required}
+      NEXTAUTH_SECRET: ${NEXTAUTH_SECRET:?NEXTAUTH_SECRET is required}
       # Az API összes kulcsa név szerint. Az érték a gyökér .env-ből jön (a Compose abból
-      # helyettesít); ha nincs .env, az alábbi alapérték marad, így a stack .env nélkül is
-      # elindul (pl. CI). Az S3_* alapértékek csak helykitöltők: a képfeltöltéshez a valódi
+      # helyettesít). Az auth változók fent kötelezők; a CI külön tesztértékeket ad.
+      # Az S3_* alapértékek csak helykitöltők: a képfeltöltéshez a valódi
       # R2-kulcsok kellenek (Notion › KajAI › Kulcsok › Storage).
       JWT_SECRET: ${JWT_SECRET:-kajai-docker-dev-jwt-secret}
       MAIL_HOST: ${MAIL_HOST:-smtp.ethereal.email}
@@ -121,8 +121,8 @@ services:
     environment:
       # A szerveroldali (NextAuth) kód a konténerben fut, ezért ott a postgres a szolgáltatásnév.
       DATABASE_URL: postgresql://postgres:postgres@postgres:5432/kajai_dev
-      NEXTAUTH_URL: http://localhost:4000
-      NEXTAUTH_SECRET: ${NEXTAUTH_SECRET:-kajai-docker-dev-secret}
+      NEXTAUTH_URL: ${NEXTAUTH_URL:?NEXTAUTH_URL is required}
+      NEXTAUTH_SECRET: ${NEXTAUTH_SECRET:?NEXTAUTH_SECRET is required}
       NEXT_PUBLIC_API_URL: http://localhost:4001
       # A web összes kulcsa név szerint (érték a gyökér .env-ből; üresen a szolgáltató ki van kapcsolva).
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}

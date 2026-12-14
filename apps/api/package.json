@@ -15,7 +15,7 @@
     "test:f&a": "pnpm run test:foods && pnpm run test:auth && pnpm run test:users && pnpm run test:nutrition-corrections",
     "test:foods": "node scripts/test-specs.cjs src/foods/dto/food-name.spec.ts src/foods/dto/food-json.spec.ts src/foods/food-history.spec.ts src/foods/foods.service.spec.ts src/storage/storage.service.spec.ts src/foods/foods.integration.spec.ts",
     "test:users": "node scripts/test-specs.cjs src/users/users-management.spec.ts src/users/users-postgres.integration.spec.ts",
-    "test:auth": "node scripts/test-specs.cjs src/auth/guards/nextauth.guard.spec.ts src/auth/session-auth.integration.spec.ts src/auth/rbac.integration.spec.ts",
+    "test:auth": "node scripts/test-specs.cjs src/config/env.validation.spec.ts src/auth/guards/nextauth.guard.spec.ts src/auth/session-auth.integration.spec.ts src/auth/rbac.integration.spec.ts",
     "test:nutrition-corrections": "node scripts/test-specs.cjs src/nutrition-corrections/nutrition-corrections.spec.ts src/nutrition-corrections/nutrition-corrections.integration.spec.ts src/nutrition-corrections/nutrition-corrections-postgres.integration.spec.ts"
   },
   "dependencies": {
@@ -28,7 +28,6 @@
     "@nestjs/core": "^10.4.22",
     "@nestjs/jwt": "^11.0.2",
     "@nestjs/mapped-types": "*",
-    "@nestjs/passport": "^11.0.5",
     "@nestjs/platform-express": "^10.4.22",
     "@nestjs/throttler": "^5.1.2",
     "@prisma/client": "^5.22.0",
@@ -36,10 +35,9 @@
     "class-transformer": "^0.5.1",
     "class-validator": "^0.15.1",
     "cookie-parser": "^1.4.7",
+    "jose": "5.10.0",
     "multer": "^2.4.0",
     "nodemailer": "^9.0.3",
-    "passport": "^0.7.0",
-    "passport-jwt": "^4.0.1",
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.2",
     "sharp": "^0.35.5"
@@ -54,7 +52,6 @@
     "@types/jest": "^30.0.0",
     "@types/multer": "^2.2.0",
     "@types/nodemailer": "^8.0.1",
-    "@types/passport-jwt": "^4.0.1",
     "jest": "^30.5.2",
     "prisma": "^5.22.0",
     "ts-jest": "^29.4.14",
@@ -68,6 +65,7 @@
       "^.+\\.(t|j)s$": "ts-jest"
     },
     "testPathIgnorePatterns": [
+      "config/env.validation.spec.ts",
       "audit/audit.service.spec.ts",
       "auth/auth.controller.spec.ts",
       "auth/auth.service.spec.ts",

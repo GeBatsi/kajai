@@ -122,6 +122,14 @@ for (const [description, makeToken] of [
     },
   ],
   [
+    'modified expired encrypted payload',
+    async () => {
+      const parts = (await session(undefined, -60)).split('.')
+      parts[3] = (parts[3][0] === 'A' ? 'B' : 'A') + parts[3].slice(1)
+      return parts.join('.')
+    },
+  ],
+  [
     'signed JWT instead of encrypted session',
     () =>
       new SignJWT({ userId: 'real-user' })
@@ -143,8 +151,13 @@ for (const [description, makeToken] of [
   ],
 ] as const) {
   test(`${description} is rejected before database access`, async () => {
-    const { guard, context, findUnique } = setup({ 'kajai-session': await makeToken() })
-    await assert.rejects(guard.canActivate(context), UnauthorizedException)
+    const { guard, context, request, findUnique } = setup({ 'kajai-session': await makeToken() })
+    await assert.rejects(guard.canActivate(context), (error: unknown) => {
+      assert.ok(error instanceof UnauthorizedException)
+      assert.equal(error.message, description === 'expired token' ? 'Lejárt munkamenet.' : 'Érvénytelen munkamenet.')
+      return true
+    })
+    assert.equal(request.user, undefined)
     assert.equal(findUnique.mock.callCount(), 0)
   })
 }
@@ -171,6 +184,27 @@ test('missing secret fails closed as a configuration error', async () => {
   await assert.rejects(guard.canActivate(context), InternalServerErrorException)
   assert.equal(findUnique.mock.callCount(), 0)
 })
+
+test('configured URL path, casing and default port normalize to the trusted origin', async () => {
+  const { guard, context, values } = setup({ 'kajai-session': await session() }, 'POST', 'https://kajai.example')
+  values.NEXTAUTH_URL = 'https://KAJAI.example:443/auth/path'
+  assert.equal(await guard.canActivate(context), true)
+})
+
+test('missing URL never falls back to localhost for a write', async () => {
+  const { guard, context, request, findUnique, values } = setup({ 'kajai-session': await session() }, 'POST', origin)
+  delete values.NEXTAUTH_URL
+  await assert.rejects(guard.canActivate(context), InternalServerErrorException)
+  assert.equal(request.user, undefined)
+  assert.equal(findUnique.mock.callCount(), 0)
+})
+
+for (const method of ['GET', 'HEAD', 'OPTIONS']) {
+  test(`${method} does not require Origin`, async () => {
+    const { guard, context } = setup({ 'kajai-session': await session() }, method)
+    assert.equal(await guard.canActivate(context), true)
+  })
+}
 
 for (const method of ['POST', 'PATCH', 'PUT', 'DELETE']) {
   test(`${method} accepts the configured frontend Origin`, async () => {

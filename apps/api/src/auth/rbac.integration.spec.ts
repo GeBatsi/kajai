@@ -4,6 +4,7 @@ import { resolve } from 'node:path'
 import { test } from 'node:test'
 import { Controller, Get, ValidationPipe } from '@nestjs/common'
 import { ConfigModule } from '@nestjs/config'
+import { validateEnvironment } from '../config/env.validation'
 import { Test } from '@nestjs/testing'
 import { Role, type User } from '@kajai/db'
 import cookieParser from 'cookie-parser'
@@ -71,7 +72,7 @@ test('production AuthModule globally protects Users CRUD and preserves auth/prof
   const tokens = new Map<string, { id: string; userId: string; createdAt: Date; type: string }>()
   const module = await Test.createTestingModule({
     imports: [
-      ConfigModule.forRoot({ isGlobal: true, ignoreEnvFile: true, load: [() => ({ NEXTAUTH_SECRET: secret, NEXTAUTH_URL: origin })] }),
+      ConfigModule.forRoot({ isGlobal: true, ignoreEnvFile: true, ignoreEnvVars: true, validate: () => validateEnvironment({ NEXTAUTH_SECRET: secret, NEXTAUTH_URL: origin }) }),
       PrismaModule, AuthModule,
     ],
     controllers: [RbacTestController],
