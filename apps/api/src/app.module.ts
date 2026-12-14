@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common'
 import { ConfigModule } from '@nestjs/config'
+import { validateEnvironment } from './config/env.validation'
 import { ThrottlerModule } from '@nestjs/throttler'
 import { PrismaModule } from './prisma/prisma.module'
 import { FoodsModule } from './foods/foods.module';
@@ -20,6 +21,7 @@ import { NutritionCorrectionsModule } from './nutrition-corrections/nutrition-co
     ConfigModule.forRoot({
       isGlobal: true,
       envFilePath: ['.env.local', '.env', '../../.env.local', '../../.env'],
+      validate: validateEnvironment,
     }),
     PrismaModule,
     ThrottlerModule.forRoot([{ ttl: 60_000, limit: 100 }]),

@@ -11,6 +11,7 @@ adott végpont által megengedett szerepköröket. A kliens `x-user-id` és
 `x-user-role` fejléceit egyik guard sem használja.
 
 - Hiányzó, érvénytelen vagy lejárt session, illetve törölt felhasználó: **401**.
+- Lejárt session: `Lejárt munkamenet.`; hibás session: `Érvénytelen munkamenet.`.
 - Hitelesített, de elégtelen jogosultságú felhasználó: **403**.
 - A szerepkör változása a következő védett kérésnél érvényesül.
 - Tiltott (`bannedAt !== null`) vagy `GUEST` felhasználó: **403**.
@@ -19,9 +20,12 @@ adott végpont által megengedett szerepköröket. A kliens `x-user-id` és
 ## Konfiguráció
 
 - A frontend és az API **azonos `NEXTAUTH_SECRET`** értéket használjon.
+  Az API számára kötelező, nem lehet üres vagy csak whitespace.
   Eltérő kulccsal az API nem tudja elfogadni a frontend sessionjét.
-- A `NEXTAUTH_URL` a frontend címe (fejlesztésben alapértelmezetten
-  `http://localhost:4000`). A módosító cookie-alapú kérések `Origin` fejlécének
+- A `NEXTAUTH_URL` kötelező, érvényes HTTP/HTTPS frontend URL (helyi példa:
+  `http://localhost:4000`); nincs alapértéke. Hibás vagy hiányzó auth-konfigurációval
+  az API indulása HTTP-listener előtt meghiúsul. A CORS és a guard közös,
+  normalizált URL origint használ. A módosító cookie-alapú kérések `Origin` fejlécének
   ezzel az originnel kell egyeznie; hiányzó vagy eltérő eredetnél **403** a válasz.
   Ez a cookie-alapú műveletek CSRF-védelme. A böngésző az `Origin` fejlécet
   automatikusan küldi; a frontendnek nem kell kézzel beállítania.

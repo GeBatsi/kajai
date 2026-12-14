@@ -12,7 +12,8 @@ Minden PR-on és pushon fut:
 1. **Lint · Type-check · Test · Build** – `pnpm lint`, `pnpm type-check`, `pnpm test`, `pnpm build`.
 2. **Docker Compose smoke test** – felépíti és elindítja a teljes `docker-compose.yml`-t, majd
    ellenőrzi az API `/api/health` végpontját és a web `/login` oldalát. A tárhelyhez ál-értékeket
-   ír egy ideiglenes `.env`-be (indításkor nem tölt fel képet), valódi kulcs nem kell hozzá.
+   használ (indításkor nem tölt fel képet), valódi kulcs nem kell hozzá.
+   A kötelező `NEXTAUTH_SECRET` és `NEXTAUTH_URL` explicit CI-tesztértékeket kap.
 
 ## Staging deploy (`.github/workflows/deploy-staging.yml`)
 
@@ -52,6 +53,11 @@ Mindkét service-en: Settings → Config-as-code → *Railway Config File* = a s
   `S3_FOOD_IMAGE_PREFIX`, `S3_MAX_FILE_SIZE_BYTES`, `FOOD_IMAGE_MIN_WIDTH` / `_HEIGHT`, `FOOD_IMAGE_MAX_WIDTH` / `_HEIGHT`.
   Stagingre külön R2 bucket és csak arra szóló kulcs kell (`kajai-staging-assets`), ne a fejlesztői.
 - `API_PORT=4001` és `PORT=4001` (a Railway ezen a porton éri el a konténert)
+- A `NEXTAUTH_SECRET` és `NEXTAUTH_URL` kötelező API runtime változó: hiányzó,
+  üres vagy whitespace értékkel az API nem indul el; a URL csak HTTP/HTTPS lehet.
+  A CORS és a CSRF-ellenőrzés ugyanazt a normalizált origint használja.
+  A Docker build nem indítja el az API-t; a runtime healthcheck helyes konfigurációt igényel.
+  Helyi Compose indításhoz is explicit auth-konfiguráció kell (`.env` vagy shell env).
 - Settings → Networking → *Generate Domain* (port 4001) → ez a `STAGING_API_URL`
 
 `web` – config: `/apps/web/railway.json`. Változók:
