@@ -106,6 +106,40 @@ kajai/
 | Review | Min. 1 approval szükséges merge előtt |
 | CI | Lint + type-check + test + build és Docker füstteszt minden PR-on |
 
+## Rate limiting
+
+A `POST /api/foods/:id/nutrition-corrections` végpont
+felhasználónként 10 kérésre van korlátozva 60 másodpercen
+belül.
+
+A `ThrottlerGuard` egy végpontspecifikus `getTracker`
+függvénnyel a `request.user.id` alapján számolja a kéréseket,
+nem pedig a kliens IP-címe alapján.
+
+A felhasználói azonosítót a globális `NextAuthGuard`
+állítja be az ellenőrzött session és az adatbázisból
+betöltött felhasználói rekord alapján.
+
+- Azonos IP-címről érkező különböző felhasználók
+  egymástól független kerettel rendelkeznek.
+- Egy felhasználó kerete különböző élelmiszerekre
+  történő beküldés esetén is közös.
+- A 11. kérés HTTP 429 választ eredményez.
+- Hiányzó hitelesített felhasználó esetén HTTP 401
+  választ adunk; nincs IP-alapú fallback.
+- A rate limit a guardon átjutó kéréseket számolja,
+  nem kizárólag a sikeresen mentett javaslatokat.
+
+A kliens által küldött felhasználói azonosítókat és
+proxy-fejléceket a tracker nem használja.
+
+A módosítás nem érinti a többi végpont rate limit
+konfigurációját.
+
+A nyilvános végpontok IP-alapú rate limitjének proxy
+mögötti működése külön infrastruktúra-konfigurációs
+feladat (`trust proxy`, `X-Forwarded-For`).
+
 ## Tesztek
 
 A projekt gyökerében futtatott `pnpm test` elindítja az API `test:foods` és
