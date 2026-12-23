@@ -26,6 +26,7 @@ jobs:
 
     env:
       DATABASE_URL: postgresql://postgres:postgres@localhost:5432/kajai_test
+      REGRESSION_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/kajai_regression_test
       NEXTAUTH_SECRET: ci-secret
       NEXTAUTH_URL: http://localhost:4000
       NEXT_PUBLIC_API_URL: http://localhost:4001
@@ -54,11 +55,20 @@ jobs:
       - name: Type-check
         run: pnpm type-check
 
+      - name: Create and verify PostgreSQL regression database
+        run: |
+          psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -c 'CREATE DATABASE kajai_regression_test'
+          database=$(psql "$REGRESSION_DATABASE_URL" -XAt -v ON_ERROR_STOP=1 -c "
+            SELECT current_database()
+            WHERE has_database_privilege(current_database(), 'CREATE')
+          ")
+          test "$database" = kajai_regression_test
+
       - name: Test
         env:
-          FOOD_TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/kajai_test
-          USERS_TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/kajai_test
-          NUTRITION_CORRECTIONS_TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/kajai_test
+          FOOD_TEST_DATABASE_URL: ${{ env.REGRESSION_DATABASE_URL }}
+          USERS_TEST_DATABASE_URL: ${{ env.REGRESSION_DATABASE_URL }}
+          NUTRITION_CORRECTIONS_TEST_DATABASE_URL: ${{ env.REGRESSION_DATABASE_URL }}
         run: pnpm test
 
       - name: Build
@@ -69,12 +79,13 @@ jobs:
     runs-on: ubuntu-latest
     env:
       FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+      NEXTAUTH_SECRET: docker-ci-test-secret-not-for-production
+      NEXTAUTH_URL: http://localhost:4000
 
     steps:
       - uses: actions/checkout@v4
 
-      # No .env here on purpose: docker-compose.yml lists every key with a local
-      # placeholder default, so the stack must start without real credentials.
+      # Auth uses explicit isolated test values above; no real .env or credentials.
       - name: Validate compose file
         run: docker compose config --quiet
 
@@ -89,6 +100,10 @@ jobs:
 
       - name: Web check
         run: curl -fsS -o /dev/null -w "%{http_code}\n" http://localhost:4000/login
+
+      # The browser reaches the API only through this proxy (KAI-91).
+      - name: API through the web proxy
+        run: curl -fsS http://localhost:4000/backend/api/health
 
       - name: Container logs on failure
         if: failure()

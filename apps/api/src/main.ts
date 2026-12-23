@@ -1,5 +1,7 @@
 import { NestFactory } from '@nestjs/core'
 import { ValidationPipe } from '@nestjs/common'
+import { ConfigService } from '@nestjs/config'
+import { getAuthOrigin } from './config/env.validation'
 import cookieParser from 'cookie-parser'
 import { AppModule } from './app.module'
 
@@ -16,7 +18,7 @@ async function bootstrap() {
     }),
   )
   app.enableCors({
-    origin: process.env.NEXTAUTH_URL ?? 'http://localhost:4000',
+    origin: getAuthOrigin(app.get(ConfigService)),
     credentials: true,
   })
 

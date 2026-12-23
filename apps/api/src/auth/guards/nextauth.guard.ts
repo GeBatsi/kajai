@@ -10,7 +10,8 @@ import { ConfigService } from '@nestjs/config'
 import { Reflector } from '@nestjs/core'
 import { Role } from '@kajai/db'
 import { hkdfSync } from 'node:crypto'
-import { jwtDecrypt } from 'jose'
+import { jwtDecrypt, errors } from 'jose'
+import { getAuthOrigin } from '../../config/env.validation'
 import { PrismaService } from '../../prisma/prisma.service'
 import { RequestWithUser } from '../types/request-user.type'
 import { IS_PUBLIC_KEY } from '../decorators/public.decorator'
@@ -56,8 +57,11 @@ export class NextAuthGuard implements CanActivate {
         throw new Error('Invalid session subject')
       }
       userId = payload.userId
-    } catch {
-      throw new UnauthorizedException('Érvénytelen vagy lejárt munkamenet.')
+    } catch (error) {
+      if (error instanceof errors.JWTExpired) {
+        throw new UnauthorizedException('Lejárt munkamenet.')
+      }
+      throw new UnauthorizedException('Érvénytelen munkamenet.')
     }
 
     this.checkOrigin(request)
@@ -106,8 +110,7 @@ export class NextAuthGuard implements CanActivate {
 
     let trustedOrigin: string
     try {
-      trustedOrigin = new URL(this.config.get<string>('NEXTAUTH_URL') ?? 'http://localhost:4000')
-        .origin
+      trustedOrigin = getAuthOrigin(this.config)
     } catch {
       throw new InternalServerErrorException('A hitelesítés nincs megfelelően beállítva.')
     }

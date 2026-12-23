@@ -6,6 +6,7 @@ import { Controller, Get, ValidationPipe } from '@nestjs/common'
 import { APP_GUARD } from '@nestjs/core'
 import { RolesGuard } from './guards/role.guard'
 import { ConfigService } from '@nestjs/config'
+import { getAuthOrigin } from '../config/env.validation'
 import { Test } from '@nestjs/testing'
 import { Role } from '@kajai/db'
 import cookieParser from 'cookie-parser'
@@ -35,8 +36,10 @@ const { encode } = createRequire(resolve(__dirname, '../../../web/package.json')
 
 @Controller('session-test')
 class SessionTestController {
+  static calls = 0
   @Get()
   currentUser(@CurrentUser() user: RequestUser) {
+    SessionTestController.calls++
     return user
   }
 }
@@ -44,9 +47,10 @@ class SessionTestController {
 test('real HTTP authorization on every formerly header-authenticated endpoint', async (t) => {
   const secret = 'http-test-session-secret-not-for-production'
   const origin = 'http://localhost:4000'
-  const config: Record<string, string> = { NEXTAUTH_SECRET: secret, NEXTAUTH_URL: origin }
+  const config: Record<string, string> = { NEXTAUTH_SECRET: secret, NEXTAUTH_URL: `${origin}/auth/session` }
   let role: Role = Role.USER
   let userExists = true
+  let userLookups = 0
   const calls: { area: string; method: string; args: unknown[] }[] = []
   const service = (area: string) =>
     Object.fromEntries(
@@ -88,6 +92,7 @@ test('real HTTP authorization on every formerly header-authenticated endpoint', 
           $queryRaw: async () => [{ result: 1 }],
           user: {
             findUnique: async ({ where }: { where: { id: string } }) => {
+              userLookups++
               assert.equal(where.id, 'real-user')
               return userExists ? { id: where.id, role, bannedAt: null } : null
             },
@@ -103,6 +108,7 @@ test('real HTTP authorization on every formerly header-authenticated endpoint', 
   const app = module.createNestApplication({ logger: false })
   app.use(cookieParser())
   app.setGlobalPrefix('api')
+  app.enableCors({ origin: getAuthOrigin({ get: (key: string) => config[key] } as ConfigService), credentials: true })
   app.useGlobalPipes(
     new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }),
   )
@@ -111,6 +117,15 @@ test('real HTTP authorization on every formerly header-authenticated endpoint', 
   const base = await app.getUrl()
   const token = await encode({ token: { userId: 'real-user', role: 'ADMIN' }, secret })
   const cookie = `kajai-session=${token}`
+  await t.test('CORS uses the normalized frontend origin with credentials', async () => {
+    const response = await fetch(`${base}/api/session-test`, {
+      headers: { Cookie: cookie, Origin: origin },
+    })
+    assert.equal(response.status, 200)
+    assert.equal(response.headers.get('access-control-allow-origin'), origin)
+    assert.equal(response.headers.get('access-control-allow-credentials'), 'true')
+    await response.text()
+  })
   const routes = [
     { method: 'POST', path: '/foods', body: { name: 'Test food' }, status: 201 },
     { method: 'PATCH', path: '/foods/test-id', body: { name: 'Updated food' }, status: 200 },
@@ -241,6 +256,25 @@ test('real HTTP authorization on every formerly header-authenticated endpoint', 
     assert.equal(response.status, 200)
     await response.text()
   })
+
+  for (const [description, makeToken, message] of [
+    ['missing', async () => undefined, 'Bejelentkezés szükséges.'],
+    ['expired', () => encode({ token: { userId: 'real-user' }, secret, maxAge: -60 }), 'Lejárt munkamenet.'],
+    ['invalid', async () => 'fake.token.signature', 'Érvénytelen munkamenet.'],
+  ] as const) {
+    await t.test(`${description} session returns the precise HTTP 401 body before user lookup or controller`, async () => {
+      const token = await makeToken()
+      const beforeLookups = userLookups
+      const beforeController = SessionTestController.calls
+      const response = await fetch(`${base}/api/session-test`, {
+        headers: token ? { Cookie: `kajai-session=${token}` } : undefined,
+      })
+      assert.equal(response.status, 401)
+      assert.deepEqual(await response.json(), { message, error: 'Unauthorized', statusCode: 401 })
+      assert.equal(userLookups, beforeLookups)
+      assert.equal(SessionTestController.calls, beforeController)
+    })
+  }
 
   for (const requestOrigin of [undefined, 'https://attacker.example']) {
     await t.test(`valid cookie cannot authorize a write with Origin ${requestOrigin}`, async () => {

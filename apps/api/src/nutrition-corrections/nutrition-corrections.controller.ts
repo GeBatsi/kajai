@@ -1,9 +1,19 @@
-import { Body, Controller, Get, HttpCode, Param, Post, Query, UseGuards } from '@nestjs/common'
+import {
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  Param,
+  Post,
+  Query,
+  UnauthorizedException,
+  UseGuards,
+} from '@nestjs/common'
 import { Throttle, ThrottlerGuard } from '@nestjs/throttler'
 import { Role } from '@kajai/db'
 import { MinRole } from '../auth/decorators/min-role.decorator'
 import { CurrentUser } from '../auth/decorators/current-user.decorator'
-import { RequestUser } from '../auth/types/request-user.type'
+import { RequestUser, RequestWithUser } from '../auth/types/request-user.type'
 import { NutritionCorrectionsService } from './nutrition-corrections.service'
 import { CorrectionBody } from './correction-body.interceptor'
 import {
@@ -22,7 +32,21 @@ export class NutritionCorrectionSubmissionController {
   @Post()
   @CorrectionBody('nutrition', 'allergens', 'reason')
   @UseGuards(ThrottlerGuard)
-  @Throttle({ default: { ttl: 60000, limit: 10 } })
+  @Throttle({
+    default: {
+      ttl: 60_000,
+      limit: 10,
+      getTracker: (request) => {
+        const userId = (request as RequestWithUser).user?.id
+
+        if (!userId) {
+          throw new UnauthorizedException('Bejelentkezés szükséges.')
+        }
+
+        return userId
+      },
+    },
+  })
   submit(
     @Param('id') id: string,
     @Body() dto: SubmitNutritionCorrectionDto,
