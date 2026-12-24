@@ -463,3 +463,24 @@ test('invalid optional password and unsafe image URL do not reach the API', asyn
   assert.ok(!other.records.some(r => r[0] === 'edit'))
   assert.ok(text(other.h.render(Form, { user, actorId: 'actor' })).includes('http vagy https'))
 })
+
+// KAI-91: an API 401/403 must not start an endless session refresh loop on the admin pages either.
+test('admin API errors refresh the session once per failed response and survive the refresh', () => {
+  const h = hooks(); let updates = 0
+  let state = { data: session(), status: 'authenticated' }
+  // Like NextAuth, update() is a new function after every session change.
+  const shared = load('components/admin/admin-shared.tsx', { react: h.react, '@kajai/ui': ui, 'next/link': link,
+    'next-auth/react': { useSession: () => ({ ...state, update: async () => { updates++ } }) },
+    '@tanstack/react-query': {}, '@/lib/admin-permissions': permissions, '@/lib/admin-users-api': apiModule,
+  })
+  const unauthorized = failure(401)
+  for (let i = 0; i < 3; i++) h.render(shared.ApiError, { error: unauthorized })
+  assert.equal(updates, 1)
+  h.render(shared.ApiError, { error: failure(403) }); assert.equal(updates, 2)
+  state = { ...state, status: 'loading' } // update() in flight: the session data stays valid
+  assert.equal(shared.useAdminSession().allowed, true)
+  state = { data: undefined, status: 'loading' }
+  assert.equal(shared.useAdminSession().allowed, false)
+  state = { data: null, status: 'unauthenticated' }
+  assert.equal(shared.useAdminSession().allowed, false)
+})

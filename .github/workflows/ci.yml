@@ -101,6 +101,10 @@ jobs:
       - name: Web check
         run: curl -fsS -o /dev/null -w "%{http_code}\n" http://localhost:4000/login
 
+      # The browser reaches the API only through this proxy (KAI-91).
+      - name: API through the web proxy
+        run: curl -fsS http://localhost:4000/backend/api/health
+
       - name: Container logs on failure
         if: failure()
         run: docker compose logs --no-color --tail 200

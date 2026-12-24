@@ -32,7 +32,9 @@ export function useCorrectionSession(moderator = false) {
   return {
     ...s,
     actorId: s.data?.user.id ?? '',
-    allowed: s.status === 'authenticated' && correctionAccess(s.data?.user, moderator),
+    // update() reports "loading" while it refreshes a session that is still valid. Keep the page
+    // mounted meanwhile; unmounting and refetching on every refresh looped on 401 (KAI-91).
+    allowed: s.status !== 'unauthenticated' && correctionAccess(s.data?.user, moderator),
   }
 }
 export function CorrectionPrivacyGuard() {
@@ -42,8 +44,10 @@ export function CorrectionPrivacyGuard() {
   const role = data?.user.role
   const banned = data?.user.isBanned
   const allowed = correctionAccess(data?.user)
+  // Not `status`: a session refresh ("loading") must not clear the current actor's cache.
+  const signedOut = status === 'unauthenticated'
   useEffect(() => {
-    if (status !== 'authenticated' || !allowed) {
+    if (signedOut || !allowed) {
       void cache.cancelQueries({ queryKey: correctionKeys.private })
       cache.removeQueries({ queryKey: correctionKeys.private })
     }
@@ -53,7 +57,7 @@ export function CorrectionPrivacyGuard() {
         cache.removeQueries({ queryKey: correctionKeys.scope(id) })
       }
     }
-  }, [id, role, banned, status, cache, allowed])
+  }, [id, role, banned, signedOut, cache, allowed])
   return null
 }
 export function CorrectionShell({
@@ -127,9 +131,13 @@ export function useCorrectionAction(moderator = false) {
 export function ErrorPanel({ error, retry }: { error: unknown; retry?: () => void }) {
   const { update } = useSession()
   const status = correctionStatus(error)
+  // Refresh the session once per failed response. update() is a new function after every session
+  // change, so depending on it refreshed again after each refresh, endlessly (KAI-91).
+  const refresh = useRef(update)
+  refresh.current = update
   useEffect(() => {
-    if (status === 401 || status === 403) void update().catch(() => {})
-  }, [status, update])
+    if (status === 401 || status === 403) void refresh.current().catch(() => {})
+  }, [error, status])
   return (
     <div
       role="alert"

@@ -12,8 +12,12 @@ export function getApiErrorMessage(error: unknown, fallback: string): string {
   return fallback
 }
 
+// Browser-side base for every API call: this app's own origin, proxied to the API by the rewrite in
+// next.config.mjs, so the session cookie reaches the API in every environment (KAI-91).
+export const API_BASE_URL = '/backend'
+
 export const apiClient = axios.create({
-  baseURL: `${process.env.NEXT_PUBLIC_API_URL}/api`,
+  baseURL: `${API_BASE_URL}/api`,
   withCredentials: true,
 })
 

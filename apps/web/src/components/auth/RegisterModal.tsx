@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useState } from 'react'
+import { API_BASE_URL } from '@/lib/api'
 
 interface RegisterModalProps {
   isOpen: boolean
@@ -113,7 +114,7 @@ export default function RegisterModal({
       if (name.trim()) {
         body.name = name.trim()
       }
-      const backEndUrl= process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3001"
+      const backEndUrl= API_BASE_URL
       const response = await fetch(
         `${backEndUrl}/api/auth/register`,
         {

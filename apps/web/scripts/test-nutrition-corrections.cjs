@@ -221,3 +221,37 @@ test('true-to-false is explicit, unchanged true/false flags are omitted, and uns
  const nutritionOnly=allergensModule.buildFoodCorrection(food.nutrition,draft,{legacy:'unknown'},flags({}),'Címke')
  assert.deepEqual(nutritionOnly.nutrition.patch,{protein:31});assert.equal(nutritionOnly.allergens,undefined)
 })
+
+// KAI-91: on staging the API answered 401 while the web session was valid, and the page refreshed
+// the session in an endless loop. These pin the two halves of that loop.
+function sharedWith(h, useSession, query = {}) {
+  return load('components/nutrition-corrections/shared.tsx', { react: h.react, 'next-auth/react': { useSession }, '@kajai/ui': ui, 'next/link': link, '@/components/layout/Header': { default: () => null }, '@/lib/correction-nutrition': nutrition, '@/lib/nutrition-corrections-api': apiModule, '@tanstack/react-query': query })
+}
+test('a 401/403 refreshes the session once per failed response, not after every refresh', () => {
+  const h = hooks(); let updates = 0
+  // Like NextAuth, update() is a new function after every session change.
+  const shared = sharedWith(h, () => ({ data: { user: { id: 'actor', role: 'USER' } }, status: 'authenticated', update: async () => { updates++ } }))
+  const unauthorized = failure(401)
+  for (let i = 0; i < 3; i++) h.render(shared.ErrorPanel, { error: unauthorized })
+  assert.equal(updates, 1)
+  h.render(shared.ErrorPanel, { error: failure(403) }); assert.equal(updates, 2)
+  h.render(shared.ErrorPanel, { error: failure(500) }); assert.equal(updates, 2)
+})
+test('a session refresh keeps the page mounted and its cache; signing out still clears it', () => {
+  const h = hooks(); const events = []
+  const cache = { cancelQueries: async (q) => events.push(['cancel', q]), removeQueries: (q) => events.push(['remove', q]) }
+  let state = { data: { user: { id: 'actor', role: 'USER' } }, status: 'authenticated' }
+  const shared = sharedWith(h, () => state, { useQueryClient: () => cache })
+  h.render(shared.CorrectionPrivacyGuard)
+  state = { ...state, status: 'loading' } // update() in flight: the session data stays valid
+  h.render(shared.CorrectionPrivacyGuard)
+  assert.deepEqual(events, [])
+  assert.equal(shared.useCorrectionSession().allowed, true)
+  state = { data: undefined, status: 'loading' } // first load: nothing to show yet
+  assert.equal(shared.useCorrectionSession().allowed, false)
+  state = { data: null, status: 'unauthenticated' }
+  h.render(shared.CorrectionPrivacyGuard)
+  assert.ok(events.some((e) => e[0] === 'remove' && e[1].queryKey.length === 1))
+  assert.equal(shared.useCorrectionSession().allowed, false)
+  h.dispose()
+})

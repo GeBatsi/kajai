@@ -11,7 +11,7 @@ Minden PR-on és pushon fut:
 
 1. **Lint · Type-check · Test · Build** – `pnpm lint`, `pnpm type-check`, `pnpm test`, `pnpm build`.
 2. **Docker Compose smoke test** – felépíti és elindítja a teljes `docker-compose.yml`-t, majd
-   ellenőrzi az API `/api/health` végpontját és a web `/login` oldalát. A tárhelyhez ál-értékeket
+   ellenőrzi az API `/api/health` végpontját (közvetlenül és a web `/backend` proxyján át) és a web `/login` oldalát. A tárhelyhez ál-értékeket
    használ (indításkor nem tölt fel képet), valódi kulcs nem kell hozzá.
    A kötelező `NEXTAUTH_SECRET` és `NEXTAUTH_URL` explicit CI-tesztértékeket kap.
 
@@ -63,11 +63,15 @@ Mindkét service-en: Settings → Config-as-code → *Railway Config File* = a s
 `web` – config: `/apps/web/railway.json`. Változók:
 
 - `DATABASE_URL=${{Postgres.DATABASE_URL}}`, `NEXTAUTH_URL` (a web saját, állandó címe), `NEXTAUTH_SECRET`
-  (ugyanaz, mint az API-n), `NEXT_PUBLIC_API_URL` (a staging API címe), `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`
+  (ugyanaz, mint az API-n), `NEXT_PUBLIC_API_URL` (a staging API címe, lásd lent), `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`
 - Apple Sign-In: `NEXT_PUBLIC_APPLE_ENABLED=true`, `APPLE_ID`, `APPLE_TEAM_ID`, `APPLE_KEY_ID`, `APPLE_PRIVATE_KEY`
 - `PORT=4000`
 - A `NEXT_PUBLIC_*` értékek **build közben** kerülnek a kliens kódba: a Railway a service változóit a Dockerfile
   `ARG`-jainak átadja, de módosításuk után újra kell buildelni (új deploy).
+- A böngésző az API-t **nem közvetlenül** hívja, hanem a web saját címén: a `/backend/api/*` kéréseket a web
+  továbbítja a `NEXT_PUBLIC_API_URL`-re (`apps/web/next.config.mjs`). Így a host-only `kajai-session` süti
+  eljut az API-hoz akkor is, ha a web és az API két külön címen fut. Két `*.up.railway.app` cím között közös süti
+  nem is lehetséges, mert az `up.railway.app` nyilvános utótag (KAI-91).
 - Settings → Networking → *Generate Domain* (port 4000) → ez a `STAGING_WEB_URL` és a `NEXTAUTH_URL`
 - Visszatérési címek: Google OAuth kliens → `https://<staging-web>/api/auth/callback/google`;
   Apple Services ID → Domain: `<staging-web>`, Return URL: `https://<staging-web>/api/auth/callback/apple`

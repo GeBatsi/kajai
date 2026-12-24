@@ -3,6 +3,7 @@
 import { useState } from 'react'
 import Link from 'next/link'
 import Header from '@/components/layout/Header'
+import { API_BASE_URL } from '@/lib/api'
 
 export default function ForgotPasswordPage() {
 const [email, setEmail] = useState('')
@@ -17,7 +18,7 @@ const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
   setSuccess('')
   setIsLoading(true)
 
-  const backEndUrl = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3001"
+  const backEndUrl = API_BASE_URL
 
   try {
     const response = await fetch(
